@@ -1,0 +1,80 @@
+body {
+    font-family: Arial, Helvetica, sans-serif;
+}
+
+span.value {
+    font-weight: bold;
+}
+
+table.formatted {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 80%;
+    border-collapse: collapse;
+}
+
+table.formatted td,
+th {
+    border: 1px solid #ddd;
+    padding: 4px;
+    text-align: left;
+}
+
+table.formatted tr:nth-child(even) {
+    background-color: #f2f2f2;
+}
+
+table.formatted tr:hover {
+    background-color: #ddd;
+}
+
+table.formatted th {
+    padding-top: 6px;
+    padding-bottom: 6px;
+    text-align: left;
+    background-color: #2980B9;
+    color: white;
+}
+
+ul.tab {
+    list-style-type: none;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid #ccc;
+    background-color: #2980B9;
+}
+
+/* Float the list items side by side */
+ul.tab li {
+    float: left;
+}
+
+/* Style the links inside the list items */
+ul.tab li a {
+    display: inline-block;
+    color: white;
+    text-align: center;
+    padding: 12px 14px;
+    text-decoration: none;
+    transition: 0.3s;
+    font-size: 15px;
+}
+
+/* Change background color of links on hover */
+ul.tab li a:hover {
+    background-color: #dbaa51;
+}
+
+/* Create an active/current tablink class */
+ul.tab li a:focus,
+.active {
+    background-color: #f47742;
+}
+
+/* Style the tab content */
+.tabcontent {
+    display: none;
+    padding: 6px 12px;
+    border: 1px solid #ccc;
+    border-top: none;
+}

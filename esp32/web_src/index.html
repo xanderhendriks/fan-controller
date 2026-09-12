@@ -1,0 +1,310 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN" "http://www.w3.org/TR/html4/strict.dtd">
+<html>
+
+<head>
+    <link href="stylesheets/fan-controller.css" rel="stylesheet" type="text/css">
+    <title>Fan Controller</title>
+    <script src="javascript/jquery-1.12.4.min.js"></script>
+    <script src="javascript/fan-controller.js"></script>
+    <script>
+        window.addEventListener("load", function () {
+            load_info();
+            start_ws();
+            load_status();
+            load_config_handler();
+        });
+    </script>
+</head>
+
+<body>
+    <table border="0" cellpadding="0" cellspacing="0" width="600" height="80" align="center">
+        <tr>
+            <td width="204" height="60">
+                <div width="204" height="60" style="min-width: 204px">
+                    <img src="images/nxs_logo.png" alt="NX Solutions Logo" height="60" style="float:left">
+                </div>
+            </td>
+            <td style="font-size: 30px; font-weight: bold; clear: both; color: #2980B9" align="center">
+                Fan-Controller
+            </td>
+            <td width="204">
+            </td>
+        </tr>
+        <tr height="20">
+        </tr>
+    </table>
+
+    <table width="600" align="center">
+        <tr>
+            <td colspan="2">
+
+                <ul class="tab">
+                    <li><a href="#" class="tablinks active" onclick="open_tab(event, 'Control')">Control</a></li>
+                    <li><a href="#" class="tablinks" onclick="open_tab(event, 'Info')">Info</a></li>
+                    <li><a href="#" class="tablinks" onclick="open_tab(event, 'Config')">Config</a></li>
+                    <li><a href="#" class="tablinks" onclick="open_tab(event, 'Debug')">Debug</a></li>
+                    <li><a href="#" class="tablinks" onclick="open_tab(event, 'OTA')">OTA</a></li>
+                </ul>
+
+                <div id="Control" class="tabcontent" style="display:block">
+                    <table width="600" align="center">
+                        <tr height="40">
+                            <td width="200">Control mode</td>
+                            <td>
+                                <span id="status_mode" class="value">-</span>
+                                <button onclick="set_mode('auto')" style="margin-left: 20px">Auto</button>
+                                <button onclick="set_mode('manual')" style="margin-left: 6px">Manual</button>
+                            </td>
+                        </tr>
+                        <tr height="40">
+                            <td>Temperature</td>
+                            <td><span id="status_temperature" class="value">-</span></td>
+                        </tr>
+                        <tr>
+                            <td colspan="2">
+                                <table class="formatted" width="100%" id="fan_table">
+                                    <tr>
+                                        <th width="60">Fan</th>
+                                        <th width="80">PWM</th>
+                                        <th width="80">Speed</th>
+                                        <th>Set speed</th>
+                                    </tr>
+                                </table>
+                            </td>
+                        </tr>
+                    </table>
+                </div>
+
+                <div id="Info" class="tabcontent">
+                    <table width="600" height="300" align="center">
+                        <tr height="10">
+                            <td>Hostname</td>
+                            <td>
+                                <div id="info_hostname"></div>
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>IP address</td>
+                            <td>
+                                <div id="info_ip"></div>
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>MAC address</td>
+                            <td>
+                                <div id="info_mac"></div>
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>App version</td>
+                            <td>
+                                <div id="info_app_version"></div>
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>Firmware date</td>
+                            <td>
+                                <div id="info_compile_time"></div>
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>ESP-IDF version</td>
+                            <td>
+                                <div id="info_idf_version"></div>
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>MCU</td>
+                            <td>
+                                <div id="info_mcu"></div>
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>Flash size</td>
+                            <td>
+                                <div id="info_flash"></div>
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>Minimum free heap</td>
+                            <td>
+                                <div id="info_heap"></div>
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>Fans</td>
+                            <td>
+                                <div id="info_fan_count"></div>
+                            </td>
+                        </tr>
+                    </table>
+                </div>
+
+                <div id="Config" class="tabcontent">
+                    <table width="600" align="center">
+                        <tr height="10">
+                            <td width="220">MQTT Server:</td>
+                            <td>
+                                <input type="text" id="config_mqtt_server" style="width: 300px"
+                                    placeholder="192.168.0.253" />
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>MQTT Port:</td>
+                            <td>
+                                <input type="number" id="config_mqtt_port" style="width: 120px" min="1" max="65535"
+                                    placeholder="1883" />
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>MQTT Base Topic:</td>
+                            <td>
+                                <input type="text" id="config_mqtt_topic" style="width: 300px"
+                                    placeholder="fan_controller" />
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>Temperature Topic:</td>
+                            <td>
+                                <input type="text" id="config_mqtt_temp_topic" style="width: 300px"
+                                    placeholder="sensors/+/temperature" />
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>Control Mode:</td>
+                            <td>
+                                <select id="config_fan_mode">
+                                    <option value="auto">Auto (temperature)</option>
+                                    <option value="manual">Manual</option>
+                                </select>
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>Manual Duty Cycle (%):</td>
+                            <td>
+                                <input type="number" id="config_manual_duty" style="width: 120px" min="0" max="100" />
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>Minimum Duty Cycle (%):</td>
+                            <td>
+                                <input type="number" id="config_min_duty" style="width: 120px" min="0" max="100" />
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>Failsafe Duty Cycle (%):</td>
+                            <td>
+                                <input type="number" id="config_failsafe_duty" style="width: 120px" min="0"
+                                    max="100" />
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>Curve Start (&deg;C):</td>
+                            <td>
+                                <input type="number" id="config_temp_min_c" style="width: 120px" step="0.1" />
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>Curve Full Speed (&deg;C):</td>
+                            <td>
+                                <input type="number" id="config_temp_max_c" style="width: 120px" step="0.1" />
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>Sensor Timeout (s):</td>
+                            <td>
+                                <input type="number" id="config_temp_timeout_s" style="width: 120px" min="0"
+                                    max="3600" />
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>Publish Interval (s):</td>
+                            <td>
+                                <input type="number" id="config_publish_s" style="width: 120px" min="1" max="3600" />
+                            </td>
+                        </tr>
+                        <tr height="20">
+                            <td colspan="2" style="text-align: center">
+                                <button onclick="save_config_handler()"
+                                    style="width: 80px; height: 40px; font-size: 16px; vertical-align: middle">Save</button>
+                                <button onclick="load_config_handler()"
+                                    style="width: 80px; height: 40px; font-size: 16px; margin-left: 10px; vertical-align: middle">Reload</button>
+                            </td>
+                        </tr>
+                    </table>
+                </div>
+
+                <div id="Debug" class="tabcontent">
+                    <table width="600" align="center">
+                        <tr>
+                            <td style="text-align: center; padding: 10px 0">
+                                <button onclick="reboot_device()"
+                                    style="width: 120px; height: 40px; font-size: 16px; vertical-align: middle">Reboot
+                                    Device</button>
+                                <button onclick="fetch_logs()"
+                                    style="width: 120px; height: 40px; font-size: 16px; margin-left: 10px; vertical-align: middle">Fetch
+                                    Logs</button>
+                                <button onclick="clear_logs_display()"
+                                    style="width: 80px; height: 40px; font-size: 16px; margin-left: 10px; vertical-align: middle">Clear</button>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td>
+                                <pre id="log_output"
+                                    style="width: 576px; height: 300px; overflow-y: scroll; background: #1e1e1e; color: #d4d4d4; font-size: 11px; padding: 8px; margin: 0; border: 1px solid #555; white-space: pre-wrap; word-break: break-all;"></pre>
+                            </td>
+                        </tr>
+                    </table>
+                </div>
+
+                <div id="OTA" class="tabcontent">
+                    <table width="600" height="300" align="center">
+                        <tr height="10">
+                            <td style="margin-right: 10px">
+                                <label>Firmware Upgrade</label>
+                            </td>
+                            <td style='text-align: center'>
+                                <div style="padding: 10px; border: 1px dotted black; width: 400px; height: 120px; vertical-align: middle"
+                                    id="firmware_upgrade_panel">
+                                    <blockquote id="firmware_upgrade_panel_progress">Do not interrupt the upgrade
+                                        process.</blockquote>
+                                    <div id="firmware_upgrade_panel_form">
+                                        <hr />
+                                        <form enctype="multipart/form-data" method="post" id="firmware_upgrade_form"
+                                            onsubmit="upload_firmware(upload_firmware_progress, upgrade_firmware_success); return false"
+                                            autocomplete="off">
+                                            <input type="file" id="firmware_upgrade_input" accept=".bin">
+                                            <input type="submit" value="Flash OTA" />
+                                        </form>
+                                    </div>
+                                </div>
+                            </td>
+                        </tr>
+                        <tr>
+                        </tr>
+                    </table>
+                </div>
+
+            </td>
+        </tr>
+    </table>
+
+    <table border="0" cellpadding="0" cellspacing="0" width="600" height="25" align="center">
+        <tr height="10">
+            <td style="text-align: center">
+                <div id="config_status_message" style="color: green; font-weight: bold;"></div>
+            </td>
+        </tr>
+        <tr height="10">
+            <td>
+            </td>
+        </tr>
+        <tr>
+            <td style="font-size: 12px;" align="center">
+                Copyright NX Solutions 2026
+            </td>
+        </tr>
+    </table>
+</body>
+
+</html>
