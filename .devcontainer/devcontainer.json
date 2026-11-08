@@ -10,10 +10,12 @@
         // USB
         "source=/dev/bus/usb,target=/dev/bus/usb,type=bind,consistency=cached",
         // Wayland Display
-        "source=${env:XDG_RUNTIME_DIR}/${env:WAYLAND_DISPLAY},target=/tmp/${env:WAYLAND_DISPLAY},type=bind,consistency=cached""source=/dev/dri,target=/dev/dri,type=bind,consistency=cached",
+        "source=${env:XDG_RUNTIME_DIR}/${env:WAYLAND_DISPLAY},target=/tmp/${env:WAYLAND_DISPLAY},type=bind,consistency=cached",
+        "source=/dev/dri,target=/dev/dri,type=bind,consistency=cached"
     ],
     "runArgs": [
         "--privileged",
+        "--device=/dev/ttyACM0"
     ],
     "customizations": {
         "vscode": {

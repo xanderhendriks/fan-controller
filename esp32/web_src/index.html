@@ -9,6 +9,7 @@
     <script>
         window.addEventListener("load", function () {
             load_info();
+            init_pwm_slider();
             start_ws();
             load_status();
             load_config_handler();
@@ -57,17 +58,27 @@
                             </td>
                         </tr>
                         <tr height="40">
-                            <td>Temperature</td>
-                            <td><span id="status_temperature" class="value">-</span></td>
+                            <td>Cabinet temperature</td>
+                            <td><span id="status_cabinet" class="value">-</span></td>
+                        </tr>
+                        <tr height="40">
+                            <td>Intake temperature</td>
+                            <td><span id="status_intake" class="value">-</span></td>
+                        </tr>
+                        <tr height="40">
+                            <td>Fan speed (both fans)</td>
+                            <td>
+                                <input type="range" id="pwm_slider" min="0" max="100" value="0"
+                                    style="width: 200px; vertical-align: middle">
+                                <span id="pwm_slider_value" class="value" style="margin-left: 8px">0%</span>
+                            </td>
                         </tr>
                         <tr>
                             <td colspan="2">
                                 <table class="formatted" width="100%" id="fan_table">
                                     <tr>
-                                        <th width="60">Fan</th>
-                                        <th width="80">PWM</th>
-                                        <th width="80">Speed</th>
-                                        <th>Set speed</th>
+                                        <th width="100">Fan</th>
+                                        <th>Measured speed</th>
                                     </tr>
                                 </table>
                             </td>
@@ -137,6 +148,12 @@
                                 <div id="info_fan_count"></div>
                             </td>
                         </tr>
+                        <tr height="10">
+                            <td>Image state</td>
+                            <td>
+                                <div id="info_ota_state"></div>
+                            </td>
+                        </tr>
                     </table>
                 </div>
 
@@ -164,10 +181,17 @@
                             </td>
                         </tr>
                         <tr height="10">
-                            <td>Temperature Topic:</td>
+                            <td>Cabinet Sensor Topic:</td>
                             <td>
-                                <input type="text" id="config_mqtt_temp_topic" style="width: 300px"
-                                    placeholder="sensors/+/temperature" />
+                                <input type="text" id="config_mqtt_cabinet_topic" style="width: 300px"
+                                    placeholder="zigbee2mqtt/kitchen/server-cupboard" />
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>Intake Sensor Topic:</td>
+                            <td>
+                                <input type="text" id="config_mqtt_intake_topic" style="width: 300px"
+                                    placeholder="zigbee2mqtt/kitchen/cavity-above-fridge" />
                             </td>
                         </tr>
                         <tr height="10">
@@ -208,6 +232,12 @@
                             <td>Curve Full Speed (&deg;C):</td>
                             <td>
                                 <input type="number" id="config_temp_max_c" style="width: 120px" step="0.1" />
+                            </td>
+                        </tr>
+                        <tr height="10">
+                            <td>Minimum Useful Delta (&deg;C):</td>
+                            <td>
+                                <input type="number" id="config_min_delta_c" style="width: 120px" step="0.1" />
                             </td>
                         </tr>
                         <tr height="10">

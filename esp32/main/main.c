@@ -16,6 +16,7 @@
 #include "freertos/task.h"
 #include "log_buffer.h"
 #include "nvs_flash.h"
+#include "ota.h"
 #include "provisioning.h"
 #include "system.h"
 #include "webserver.h"
@@ -56,6 +57,9 @@ void app_main(void)
 
     ESP_LOGI(TAG, "Starting console...");
     ESP_ERROR_CHECK(console_start());
+
+    // Everything is up, so a new image can start proving itself
+    ESP_ERROR_CHECK(ota_rollback_init());
 
     while (true)
     {

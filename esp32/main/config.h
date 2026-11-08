@@ -23,14 +23,16 @@ extern "C"
     {
         char       mqtt_server[CONFIG_MQTT_SERVER_MAX_LEN];
         uint16_t   mqtt_port;
-        char       mqtt_topic[CONFIG_MQTT_TOPIC_MAX_LEN];      /* Base topic for status and commands */
-        char       mqtt_temp_topic[CONFIG_MQTT_TOPIC_MAX_LEN]; /* Temperature subscription, wildcards allowed */
+        char       mqtt_topic[CONFIG_MQTT_TOPIC_MAX_LEN];         /* Base topic for status and commands */
+        char       mqtt_cabinet_topic[CONFIG_MQTT_TOPIC_MAX_LEN]; /* Sensor inside the cabinet, drives the curve */
+        char       mqtt_intake_topic[CONFIG_MQTT_TOPIC_MAX_LEN];  /* Sensor in the air the fans draw in */
         fan_mode_t fan_mode;
         uint8_t    manual_duty;    /* Duty cycle used in manual mode, percent */
         uint8_t    min_duty;       /* Duty cycle at or below temp_min_c, percent */
         uint8_t    failsafe_duty;  /* Duty cycle when no temperature is available, percent */
-        float      temp_min_c;     /* Temperature at which the curve leaves min_duty */
-        float      temp_max_c;     /* Temperature at which the curve reaches 100% */
+        float      temp_min_c;     /* Cabinet temperature at which the curve leaves min_duty */
+        float      temp_max_c;     /* Cabinet temperature at which the curve reaches 100% */
+        float      min_delta_c;    /* Cabinet minus intake below which cooling achieves little */
         uint16_t   temp_timeout_s; /* A temperature older than this is discarded */
         uint16_t   publish_s;      /* MQTT status publish interval in seconds */
     } config_data_t;

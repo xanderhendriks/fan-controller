@@ -39,25 +39,18 @@ function ensure_fan_rows(count) {
     $table.find("tr.fan-row").remove();
 
     for (var i = 1; i <= count; i++) {
-        var row = '<tr class="fan-row">' +
-            '<td>' + i + '</td>' +
-            '<td><span id="fan_pwm_' + i + '">-</span></td>' +
-            '<td><span id="fan_rpm_' + i + '">-</span></td>' +
-            '<td>' +
-            '<input type="range" id="fan_slider_' + i + '" min="0" max="100" value="0" style="width: 200px; vertical-align: middle">' +
-            '<span id="fan_slider_value_' + i + '" style="margin-left: 8px">0%</span>' +
-            '</td>' +
-            '</tr>';
-        $table.append(row);
+        $table.append('<tr class="fan-row">' +
+            '<td>Fan ' + i + '</td>' +
+            '<td><span id="fan_rpm_' + i + '" class="value">-</span></td>' +
+            '</tr>');
+    }
+}
 
-        (function (index) {
-            $("#fan_slider_" + index).on("input change", function () {
-                $("#fan_slider_value_" + index).text(this.value + "%");
-            });
-            $("#fan_slider_" + index).on("change", function () {
-                set_fan_pwm(index, parseInt(this.value, 10));
-            });
-        })(i);
+function render_temperature(selector, celsius, missing_text) {
+    if (celsius === null || celsius === undefined) {
+        $(selector).text(missing_text);
+    } else {
+        $(selector).text(celsius.toFixed(1) + " °C");
     }
 }
 
@@ -68,10 +61,17 @@ function render_status(data) {
 
     $("#status_mode").text(data.mode === "manual" ? "Manual" : "Auto");
 
-    if (data.temperature === null || data.temperature === undefined) {
-        $("#status_temperature").text("no reading (failsafe)");
-    } else {
-        $("#status_temperature").text(data.temperature.toFixed(1) + " °C");
+    render_temperature("#status_cabinet", data.cabinet_c, "no reading (failsafe)");
+    render_temperature("#status_intake", data.intake_c, "no reading");
+
+    // All fans share one PWM output, so there is a single duty cycle to show.
+    // Leave the slider alone while the user is dragging it.
+    if (data.pwm !== null && data.pwm !== undefined) {
+        var $slider = $("#pwm_slider");
+        if (!$slider.is(":focus") && !$slider.is(":active")) {
+            $slider.val(data.pwm);
+            $("#pwm_slider_value").text(data.pwm + "%");
+        }
     }
 
     if (!data.fans) {
@@ -82,16 +82,17 @@ function render_status(data) {
 
     for (var i = 0; i < data.fans.length; i++) {
         var fan = data.fans[i];
-        $("#fan_pwm_" + fan.id).text(fan.pwm + "%");
         $("#fan_rpm_" + fan.id).text(fan.rpm === null ? "n/a" : fan.rpm + " RPM");
-
-        // Leave the slider alone while the user is dragging it
-        var $slider = $("#fan_slider_" + fan.id);
-        if (!$slider.is(":focus") && !$slider.is(":active")) {
-            $slider.val(fan.pwm);
-            $("#fan_slider_value_" + fan.id).text(fan.pwm + "%");
-        }
     }
+}
+
+function init_pwm_slider() {
+    $("#pwm_slider").on("input change", function () {
+        $("#pwm_slider_value").text(this.value + "%");
+    });
+    $("#pwm_slider").on("change", function () {
+        set_fan_pwm(parseInt(this.value, 10));
+    });
 }
 
 function load_status() {
@@ -132,12 +133,12 @@ function start_ws() {
     };
 }
 
-function set_fan_pwm(fan, percent) {
+function set_fan_pwm(percent) {
     $.ajax({
         url: '/fan/set',
         type: 'POST',
         contentType: 'application/json',
-        data: JSON.stringify({ fan: fan, pwm: percent }),
+        data: JSON.stringify({ pwm: percent }),
         success: function () {
             load_status();
         },
@@ -174,6 +175,7 @@ function load_info() {
         $("#info_flash").text(data.flash || "");
         $("#info_heap").text(data.min_heap || "");
         $("#info_fan_count").text(data.fan_count != null ? data.fan_count : "");
+        $("#info_ota_state").text(data.ota_state === "trial" ? "on trial (confirming shortly)" : (data.ota_state || ""));
     });
 }
 
@@ -248,13 +250,15 @@ function load_config_handler() {
             $("#config_mqtt_server").val(data.mqtt_server || "");
             $("#config_mqtt_port").val(data.mqtt_port != null ? data.mqtt_port : "");
             $("#config_mqtt_topic").val(data.mqtt_topic || "");
-            $("#config_mqtt_temp_topic").val(data.mqtt_temp_topic || "");
+            $("#config_mqtt_cabinet_topic").val(data.mqtt_cabinet_topic || "");
+            $("#config_mqtt_intake_topic").val(data.mqtt_intake_topic || "");
             $("#config_fan_mode").val(data.fan_mode || "auto");
             $("#config_manual_duty").val(data.manual_duty != null ? data.manual_duty : "");
             $("#config_min_duty").val(data.min_duty != null ? data.min_duty : "");
             $("#config_failsafe_duty").val(data.failsafe_duty != null ? data.failsafe_duty : "");
             $("#config_temp_min_c").val(data.temp_min_c != null ? data.temp_min_c : "");
             $("#config_temp_max_c").val(data.temp_max_c != null ? data.temp_max_c : "");
+            $("#config_min_delta_c").val(data.min_delta_c != null ? data.min_delta_c : "");
             $("#config_temp_timeout_s").val(data.temp_timeout_s != null ? data.temp_timeout_s : "");
             $("#config_publish_s").val(data.publish_s != null ? data.publish_s : "");
             $("#config_status_message").text("Configuration loaded").css("color", "green");
@@ -270,13 +274,15 @@ function save_config_handler() {
         mqtt_server: $("#config_mqtt_server").val(),
         mqtt_port: parseInt($("#config_mqtt_port").val(), 10) || 1883,
         mqtt_topic: $("#config_mqtt_topic").val(),
-        mqtt_temp_topic: $("#config_mqtt_temp_topic").val(),
+        mqtt_cabinet_topic: $("#config_mqtt_cabinet_topic").val(),
+        mqtt_intake_topic: $("#config_mqtt_intake_topic").val(),
         fan_mode: $("#config_fan_mode").val(),
         manual_duty: parseInt($("#config_manual_duty").val(), 10),
         min_duty: parseInt($("#config_min_duty").val(), 10),
         failsafe_duty: parseInt($("#config_failsafe_duty").val(), 10),
         temp_min_c: parseFloat($("#config_temp_min_c").val()),
         temp_max_c: parseFloat($("#config_temp_max_c").val()),
+        min_delta_c: parseFloat($("#config_min_delta_c").val()),
         temp_timeout_s: parseInt($("#config_temp_timeout_s").val(), 10),
         publish_s: parseInt($("#config_publish_s").val(), 10)
     };
@@ -342,6 +348,7 @@ if (typeof window !== "undefined") {
     window.start_ws = start_ws;
     window.load_status = load_status;
     window.set_fan_pwm = set_fan_pwm;
+    window.init_pwm_slider = init_pwm_slider;
     window.set_mode = set_mode;
     window.load_info = load_info;
     window.upload_firmware = upload_firmware;

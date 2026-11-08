@@ -7,3 +7,10 @@ CONFIG_ESPTOOLPY_FLASHSIZE="8MB"
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_HTTPD_WS_SUPPORT=y
+# The IP_EVENT_STA_GOT_IP handler starts the web server and the MQTT client, so
+# the default event loop task needs more than the stock 2304 byte stack.
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
+# A/B updates: the bootloader starts a freshly flashed image on trial. If it
+# does not confirm itself the next reboot reverts to the previous image, so a
+# bad OTA can no longer leave the device in a reboot loop.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

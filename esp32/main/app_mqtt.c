@@ -20,7 +20,7 @@ static const char *TAG = "mqtt_client";
 
 static char s_topic_status[MQTT_TOPIC_BUF_LEN];
 static char s_topic_available[MQTT_TOPIC_BUF_LEN];
-static char s_topic_fan_set[MQTT_TOPIC_BUF_LEN];
+static char s_topic_pwm_set[MQTT_TOPIC_BUF_LEN];
 static char s_topic_mode_set[MQTT_TOPIC_BUF_LEN];
 
 static esp_mqtt_client_handle_t s_client;
@@ -30,28 +30,28 @@ static config_data_t            s_cfg_cached;
 
 static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data);
 static void mqtt_publish_task(void *arg);
-static void handle_temperature_message(const char *topic, int topic_len, const char *data, int data_len);
-static void handle_fan_set_message(const char *topic, int topic_len, const char *data, int data_len);
+static void handle_temperature_message(fan_temp_source_t source, const char *data, int data_len);
+static void handle_pwm_set_message(const char *data, int data_len);
 static void handle_mode_set_message(const char *data, int data_len);
 static bool parse_temperature(const char *payload, float *celsius);
 static bool topic_matches(const char *pattern, const char *topic, int topic_len);
 
 void mqtt_client_start(void)
 {
-    config_data_t cfg;
-
     if (s_started)
     {
         return;
     }
 
-    if (config_get(&cfg) != ESP_OK)
+    // Loaded straight into the cached copy: this runs on the event loop task,
+    // whose stack is too small to hold a config_data_t of its own.
+    if (config_get(&s_cfg_cached) != ESP_OK)
     {
         ESP_LOGE(TAG, "Failed to load MQTT config");
         return;
     }
 
-    mqtt_client_apply_config(&cfg);
+    mqtt_client_apply_config(&s_cfg_cached);
 }
 
 void mqtt_client_apply_config(const config_data_t *cfg)
@@ -73,7 +73,7 @@ void mqtt_client_apply_config(const config_data_t *cfg)
 
     snprintf(s_topic_status, sizeof(s_topic_status), "%s/status", s_cfg_cached.mqtt_topic);
     snprintf(s_topic_available, sizeof(s_topic_available), "%s/available", s_cfg_cached.mqtt_topic);
-    snprintf(s_topic_fan_set, sizeof(s_topic_fan_set), "%s/fan/+/set", s_cfg_cached.mqtt_topic);
+    snprintf(s_topic_pwm_set, sizeof(s_topic_pwm_set), "%s/pwm/set", s_cfg_cached.mqtt_topic);
     snprintf(s_topic_mode_set, sizeof(s_topic_mode_set), "%s/mode/set", s_cfg_cached.mqtt_topic);
 
     char uri[96];
@@ -143,10 +143,12 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
         case MQTT_EVENT_CONNECTED:
             ESP_LOGI(TAG, "Connected");
             esp_mqtt_client_publish(event->client, s_topic_available, "online", 0, 1, 1);
-            esp_mqtt_client_subscribe(event->client, s_cfg_cached.mqtt_temp_topic, 0);
-            esp_mqtt_client_subscribe(event->client, s_topic_fan_set, 1);
+            esp_mqtt_client_subscribe(event->client, s_cfg_cached.mqtt_cabinet_topic, 0);
+            esp_mqtt_client_subscribe(event->client, s_cfg_cached.mqtt_intake_topic, 0);
+            esp_mqtt_client_subscribe(event->client, s_topic_pwm_set, 1);
             esp_mqtt_client_subscribe(event->client, s_topic_mode_set, 1);
-            ESP_LOGI(TAG, "Subscribed to temperatures on %s", s_cfg_cached.mqtt_temp_topic);
+            ESP_LOGI(TAG, "Subscribed to cabinet sensor %s and intake sensor %s", s_cfg_cached.mqtt_cabinet_topic,
+                     s_cfg_cached.mqtt_intake_topic);
             mqtt_publish_status();
             break;
         case MQTT_EVENT_DISCONNECTED:
@@ -158,13 +160,17 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
             {
                 handle_mode_set_message(event->data, event->data_len);
             }
-            else if (topic_matches(s_topic_fan_set, event->topic, event->topic_len))
+            else if (topic_matches(s_topic_pwm_set, event->topic, event->topic_len))
             {
-                handle_fan_set_message(event->topic, event->topic_len, event->data, event->data_len);
+                handle_pwm_set_message(event->data, event->data_len);
             }
-            else if (topic_matches(s_cfg_cached.mqtt_temp_topic, event->topic, event->topic_len))
+            else if (topic_matches(s_cfg_cached.mqtt_cabinet_topic, event->topic, event->topic_len))
             {
-                handle_temperature_message(event->topic, event->topic_len, event->data, event->data_len);
+                handle_temperature_message(FAN_TEMP_CABINET, event->data, event->data_len);
+            }
+            else if (topic_matches(s_cfg_cached.mqtt_intake_topic, event->topic, event->topic_len))
+            {
+                handle_temperature_message(FAN_TEMP_INTAKE, event->data, event->data_len);
             }
             break;
         default:
@@ -217,28 +223,26 @@ static bool topic_matches(const char *pattern, const char *topic, int topic_len)
     return pattern[p] == '\0' && t == topic_len;
 }
 
-static void handle_temperature_message(const char *topic, int topic_len, const char *data, int data_len)
+static void handle_temperature_message(fan_temp_source_t source, const char *data, int data_len)
 {
-    char source[64];
-    char payload[64];
-    int  copy_len;
+    /* zigbee2mqtt publishes the whole device state, so the payload is a JSON
+     * object with the reading under "temperature" alongside battery and
+     * linkquality. A bare number is accepted too. */
+    char        payload[256];
+    const char *name     = (source == FAN_TEMP_CABINET) ? "Cabinet" : "Intake";
+    int         copy_len = data_len < (int) sizeof(payload) - 1 ? data_len : (int) sizeof(payload) - 1;
 
-    copy_len = topic_len < (int) sizeof(source) - 1 ? topic_len : (int) sizeof(source) - 1;
-    memcpy(source, topic, copy_len);
-    source[copy_len] = '\0';
-
-    copy_len = data_len < (int) sizeof(payload) - 1 ? data_len : (int) sizeof(payload) - 1;
     memcpy(payload, data, copy_len);
     payload[copy_len] = '\0';
 
     float celsius = 0.0f;
     if (!parse_temperature(payload, &celsius))
     {
-        ESP_LOGW(TAG, "Unparsable temperature on %s: %s", source, payload);
+        ESP_LOGW(TAG, "Unparsable %s temperature: %s", name, payload);
         return;
     }
 
-    ESP_LOGI(TAG, "Temperature %.1fC from %s", celsius, source);
+    ESP_LOGI(TAG, "%s temperature %.1fC", name, celsius);
     fan_control_report_temperature(source, celsius);
 }
 
@@ -281,55 +285,36 @@ static bool parse_temperature(const char *payload, float *celsius)
 }
 
 /*
- * Commands arrive on <base>/fan/<index>/set where <index> is 1 based to match
- * the FAN1 and FAN2 designators on the schematic.
+ * Speed commands arrive on <base>/pwm/set. Both fans are driven from one
+ * shared PWM output, so a command always applies to all of them.
  */
-static void handle_fan_set_message(const char *topic, int topic_len, const char *data, int data_len)
+static void handle_pwm_set_message(const char *data, int data_len)
 {
-    char topic_str[MQTT_TOPIC_BUF_LEN];
     char payload[16];
-    int  copy_len;
+    int  copy_len = data_len < (int) sizeof(payload) - 1 ? data_len : (int) sizeof(payload) - 1;
 
-    copy_len = topic_len < (int) sizeof(topic_str) - 1 ? topic_len : (int) sizeof(topic_str) - 1;
-    memcpy(topic_str, topic, copy_len);
-    topic_str[copy_len] = '\0';
-
-    copy_len = data_len < (int) sizeof(payload) - 1 ? data_len : (int) sizeof(payload) - 1;
     memcpy(payload, data, copy_len);
     payload[copy_len] = '\0';
-
-    const char *fan_segment = strstr(topic_str, "/fan/");
-    if (!fan_segment)
-    {
-        return;
-    }
-
-    char         *endptr = NULL;
-    unsigned long index  = strtoul(fan_segment + 5, &endptr, 10);
-    if (endptr == fan_segment + 5 || index < 1 || index > fan_control_get_fan_count())
-    {
-        ESP_LOGW(TAG, "Command for unknown fan on %s", topic_str);
-        return;
-    }
 
     if (strcasecmp(payload, "auto") == 0)
     {
         fan_control_set_mode(FAN_MODE_AUTO);
         ESP_LOGI(TAG, "Switched to automatic control");
+        mqtt_publish_status();
         return;
     }
 
-    endptr             = NULL;
-    unsigned long duty = strtoul(payload, &endptr, 10);
+    char         *endptr = NULL;
+    unsigned long duty   = strtoul(payload, &endptr, 10);
     if (endptr == payload || duty > 100)
     {
-        ESP_LOGW(TAG, "Invalid duty cycle for fan %lu: %s", index, payload);
+        ESP_LOGW(TAG, "Invalid duty cycle: %s", payload);
         return;
     }
 
-    if (fan_control_set_duty((uint8_t) (index - 1), (uint8_t) duty) == ESP_OK)
+    if (fan_control_set_duty((uint8_t) duty) == ESP_OK)
     {
-        ESP_LOGI(TAG, "Fan %lu commanded to %lu%%", index, duty);
+        ESP_LOGI(TAG, "Fans commanded to %lu%%", duty);
         mqtt_publish_status();
     }
 }

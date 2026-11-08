@@ -12,53 +12,54 @@ extern "C"
 {
 #endif
 
-/* Number of distinct temperature sources that can be tracked at the same time */
-#define FAN_CONTROL_MAX_SOURCES 8
-
-    typedef struct
+    /*
+     * The controller works from two sensors with different jobs: one inside the
+     * cabinet, which is the temperature being regulated, and one in the air the
+     * fans draw in, which is the coldest the cabinet could ever be driven to.
+     */
+    typedef enum
     {
-        uint8_t  duty;     /* Requested duty cycle in percent */
-        uint32_t rpm;      /* Measured speed in revolutions per minute */
-        bool     has_tach; /* False when this fan has no tachometer wired */
-    } fan_status_t;
+        FAN_TEMP_CABINET = 0,
+        FAN_TEMP_INTAKE  = 1,
+        FAN_TEMP_COUNT
+    } fan_temp_source_t;
 
     /**
-     * @brief Create the fans described by board.h and start the control task.
+     * @brief Create the PWM output and tachometers described by board.h and
+     *        start the control task.
      *
      * @return ESP_OK on success, error code otherwise.
      */
     esp_err_t fan_control_init(void);
 
     /**
-     * @brief Number of fans this build drives.
+     * @brief Number of fans this board reads back.
      */
     uint8_t fan_control_get_fan_count(void);
 
     /**
      * @brief Command a fan speed and switch to manual mode.
      *
-     * The duty cycle is stored in the configuration so it survives a reboot.
+     * All fans share a single PWM output, so this drives every fan. The duty
+     * cycle is stored in the configuration so it survives a reboot.
+     *
+     * @param percent Duty cycle in percent, 0..100.
+     * @return ESP_OK on success, ESP_ERR_INVALID_ARG for a duty cycle out of range.
+     */
+    esp_err_t fan_control_set_duty(uint8_t percent);
+
+    /**
+     * @brief Read the duty cycle the fans are currently being driven with.
+     */
+    esp_err_t fan_control_get_duty(uint8_t *percent);
+
+    /**
+     * @brief Read the measured speed of one fan in revolutions per minute.
      *
      * @param index Fan index, 0 based.
-     * @param percent Duty cycle in percent, 0..100.
-     * @return ESP_OK on success, ESP_ERR_INVALID_ARG for an unknown fan or duty cycle.
-     */
-    esp_err_t fan_control_set_duty(uint8_t index, uint8_t percent);
-
-    /**
-     * @brief Read the duty cycle a fan is currently being driven with.
-     */
-    esp_err_t fan_control_get_duty(uint8_t index, uint8_t *percent);
-
-    /**
-     * @brief Read the measured speed of a fan in revolutions per minute.
+     * @param rpm Receives the speed.
      */
     esp_err_t fan_control_get_rpm(uint8_t index, uint32_t *rpm);
-
-    /**
-     * @brief Read duty cycle and speed of a fan in one go.
-     */
-    esp_err_t fan_control_get_status(uint8_t index, fan_status_t *status);
 
     /**
      * @brief Select automatic (temperature driven) or manual fan control.
@@ -73,22 +74,19 @@ extern "C"
     /**
      * @brief Feed a temperature reading into the controller.
      *
-     * Readings are tracked per source so several sensors can be subscribed to at
-     * once. The control loop drives the fans from the highest reading that is
-     * still within the configured timeout.
-     *
-     * @param source Identifier of the sensor, normally the MQTT topic it arrived on.
+     * @param source Which of the two sensors the reading came from.
      * @param celsius Temperature in degrees Celsius.
      */
-    void fan_control_report_temperature(const char *source, float celsius);
+    void fan_control_report_temperature(fan_temp_source_t source, float celsius);
 
     /**
-     * @brief Read the temperature the control loop is acting on.
+     * @brief Read the last temperature from one of the sensors.
      *
+     * @param source Which sensor to read.
      * @param celsius Receives the temperature, untouched when none is available.
-     * @return true when a reading within the timeout is available.
+     * @return true when a reading within the configured timeout is available.
      */
-    bool fan_control_get_temperature(float *celsius);
+    bool fan_control_get_temperature(fan_temp_source_t source, float *celsius);
 
     /**
      * @brief Re-read the configuration and apply it to the running control loop.

@@ -28,7 +28,6 @@ static esp_console_repl_t *s_repl;
 
 typedef struct fan_pwm_args
 {
-    struct arg_int *fan;
     struct arg_int *percent;
     struct arg_end *end;
 } fan_pwm_args_t;
@@ -47,7 +46,8 @@ typedef struct fan_mode_args
 
 typedef struct temperature_args
 {
-    struct arg_dbl *celsius;
+    struct arg_dbl *cabinet;
+    struct arg_dbl *intake;
     struct arg_end *end;
 } temperature_args_t;
 
@@ -158,13 +158,12 @@ esp_err_t console_start(void)
 
 static esp_err_t register_fan_pwm_command(void)
 {
-    s_fan_pwm_args.fan     = arg_int0("f", "fan", "<n>", "Fan number, 1 based, defaults to 1");
     s_fan_pwm_args.percent = arg_int1(NULL, NULL, "<percent>", "Duty cycle 0-100");
-    s_fan_pwm_args.end     = arg_end(3);
+    s_fan_pwm_args.end     = arg_end(2);
 
     const esp_console_cmd_t cmd = {
         .command  = "fan_pwm",
-        .help     = "Set the fan PWM duty cycle, switches to manual control",
+        .help     = "Set the shared fan PWM duty cycle, switches to manual control",
         .hint     = NULL,
         .func     = &cmd_fan_pwm,
         .argtable = &s_fan_pwm_args,
@@ -220,12 +219,13 @@ static esp_err_t register_fan_mode_command(void)
 
 static esp_err_t register_temperature_command(void)
 {
-    s_temperature_args.celsius = arg_dbl0(NULL, NULL, "<celsius>", "Inject a reading instead of showing the current one");
-    s_temperature_args.end     = arg_end(2);
+    s_temperature_args.cabinet = arg_dbl0("c", "cabinet", "<celsius>", "Inject a cabinet reading for testing");
+    s_temperature_args.intake  = arg_dbl0("i", "intake", "<celsius>", "Inject an intake reading for testing");
+    s_temperature_args.end     = arg_end(3);
 
     const esp_console_cmd_t cmd = {
         .command  = "temperature",
-        .help     = "Show the controlling temperature, or inject one for testing",
+        .help     = "Show both sensor temperatures, or inject one for testing",
         .hint     = NULL,
         .func     = &cmd_temperature,
         .argtable = &s_temperature_args,
@@ -264,17 +264,10 @@ static bool console_fan_index(struct arg_int *arg, uint8_t *index)
 
 static int cmd_fan_pwm(int argc, char **argv)
 {
-    uint8_t index;
-
     int nerrors = arg_parse(argc, argv, (void **) &s_fan_pwm_args);
     if (nerrors != 0)
     {
         arg_print_errors(stderr, s_fan_pwm_args.end, argv[0]);
-        return 1;
-    }
-
-    if (!console_fan_index(s_fan_pwm_args.fan, &index))
-    {
         return 1;
     }
 
@@ -285,14 +278,14 @@ static int cmd_fan_pwm(int argc, char **argv)
         return 1;
     }
 
-    esp_err_t err = fan_control_set_duty(index, (uint8_t) percent);
+    esp_err_t err = fan_control_set_duty((uint8_t) percent);
     if (err != ESP_OK)
     {
         ESP_LOGE(TAG, "Failed to set fan speed (%s)", esp_err_to_name(err));
         return 1;
     }
 
-    printf("Fan %u set to %d%% (manual mode)\n", (unsigned) (index + 1), percent);
+    printf("All fans set to %d%% (manual mode)\n", percent);
     return 0;
 }
 
@@ -326,38 +319,44 @@ static int cmd_fan_speed(int argc, char **argv)
 
 static int cmd_fan_status(int argc, char **argv)
 {
-    float temperature = 0.0f;
+    float   temperature = 0.0f;
+    uint8_t duty        = 0;
 
     (void) argc;
     (void) argv;
 
     printf("Mode: %s\n", fan_control_get_mode() == FAN_MODE_MANUAL ? "manual" : "auto");
 
-    if (fan_control_get_temperature(&temperature))
+    if (fan_control_get_temperature(FAN_TEMP_CABINET, &temperature))
     {
-        printf("Temperature: %.1f C\n", temperature);
+        printf("Cabinet: %.1f C\n", temperature);
     }
     else
     {
-        printf("Temperature: none (running at the failsafe duty cycle)\n");
+        printf("Cabinet: no reading (running at the failsafe duty cycle)\n");
     }
+
+    if (fan_control_get_temperature(FAN_TEMP_INTAKE, &temperature))
+    {
+        printf("Intake:  %.1f C\n", temperature);
+    }
+    else
+    {
+        printf("Intake:  no reading\n");
+    }
+
+    fan_control_get_duty(&duty);
+    printf("PWM: %u%% (shared by all fans)\n", (unsigned) duty);
 
     for (uint8_t i = 0; i < fan_control_get_fan_count(); i++)
     {
-        fan_status_t status = {0};
-        if (fan_control_get_status(i, &status) != ESP_OK)
+        uint32_t rpm = 0;
+        if (fan_control_get_rpm(i, &rpm) != ESP_OK)
         {
             continue;
         }
 
-        if (status.has_tach)
-        {
-            printf("Fan %u: %u%% PWM, %" PRIu32 " RPM\n", (unsigned) (i + 1), (unsigned) status.duty, status.rpm);
-        }
-        else
-        {
-            printf("Fan %u: %u%% PWM, no tachometer\n", (unsigned) (i + 1), (unsigned) status.duty);
-        }
+        printf("Fan %u: %" PRIu32 " RPM\n", (unsigned) (i + 1), rpm);
     }
 
     return 0;
@@ -400,9 +399,23 @@ static int cmd_fan_mode(int argc, char **argv)
     return 0;
 }
 
+static void print_temperature(const char *label, fan_temp_source_t source)
+{
+    float celsius = 0.0f;
+
+    if (fan_control_get_temperature(source, &celsius))
+    {
+        printf("%-9s %.1f C\n", label, celsius);
+    }
+    else
+    {
+        printf("%-9s no reading\n", label);
+    }
+}
+
 static int cmd_temperature(int argc, char **argv)
 {
-    float temperature = 0.0f;
+    bool injected = false;
 
     int nerrors = arg_parse(argc, argv, (void **) &s_temperature_args);
     if (nerrors != 0)
@@ -411,23 +424,29 @@ static int cmd_temperature(int argc, char **argv)
         return 1;
     }
 
-    if (s_temperature_args.celsius->count > 0)
+    if (s_temperature_args.cabinet->count > 0)
     {
-        temperature = (float) s_temperature_args.celsius->dval[0];
-        fan_control_report_temperature("console", temperature);
-        printf("Injected %.1f C\n", temperature);
+        float celsius = (float) s_temperature_args.cabinet->dval[0];
+        fan_control_report_temperature(FAN_TEMP_CABINET, celsius);
+        printf("Injected cabinet %.1f C\n", celsius);
+        injected = true;
+    }
+
+    if (s_temperature_args.intake->count > 0)
+    {
+        float celsius = (float) s_temperature_args.intake->dval[0];
+        fan_control_report_temperature(FAN_TEMP_INTAKE, celsius);
+        printf("Injected intake %.1f C\n", celsius);
+        injected = true;
+    }
+
+    if (injected)
+    {
         return 0;
     }
 
-    if (fan_control_get_temperature(&temperature))
-    {
-        printf("%.1f C\n", temperature);
-    }
-    else
-    {
-        printf("No temperature available\n");
-    }
-
+    print_temperature("Cabinet:", FAN_TEMP_CABINET);
+    print_temperature("Intake:", FAN_TEMP_INTAKE);
     return 0;
 }
 
@@ -446,12 +465,14 @@ static int cmd_config_show(int argc, char **argv)
 
     printf("MQTT server:       %s:%u\n", cfg.mqtt_server, (unsigned) cfg.mqtt_port);
     printf("MQTT base topic:   %s\n", cfg.mqtt_topic);
-    printf("Temperature topic: %s\n", cfg.mqtt_temp_topic);
+    printf("Cabinet topic:     %s\n", cfg.mqtt_cabinet_topic);
+    printf("Intake topic:      %s\n", cfg.mqtt_intake_topic);
     printf("Mode:              %s\n", cfg.fan_mode == FAN_MODE_MANUAL ? "manual" : "auto");
     printf("Manual duty:       %u%%\n", (unsigned) cfg.manual_duty);
     printf("Minimum duty:      %u%%\n", (unsigned) cfg.min_duty);
     printf("Failsafe duty:     %u%%\n", (unsigned) cfg.failsafe_duty);
     printf("Curve:             %.1f C to %.1f C\n", cfg.temp_min_c, cfg.temp_max_c);
+    printf("Minimum delta:     %.1f C\n", cfg.min_delta_c);
     printf("Sensor timeout:    %u s\n", (unsigned) cfg.temp_timeout_s);
     printf("Publish interval:  %u s\n", (unsigned) cfg.publish_s);
 

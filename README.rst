@@ -7,6 +7,10 @@ The Fan Controller drives 4-wire PWM fans from temperatures published by MQTT
 temperature sensors, and reports back the duty cycle it applied together with
 the speed measured on each fan tachometer.
 
+It works from two sensors with different jobs: one inside the cabinet, which is
+the temperature being regulated, and one in the air the fans draw in, which is
+the coldest the cabinet could ever be driven to.
+
 It provides:
 
 - A web interface for monitoring, configuration and over-the-air firmware updates
@@ -16,22 +20,49 @@ It provides:
 Hardware
 --------
 The firmware targets the fan-controller PCB, which carries an ESP32-S3-WROOM-1
-and two fan headers. Each fan is driven through a 74LVC2G07 open drain buffer,
-so the PWM signal is not inverted, and each tachometer returns through a 1k
-series resistor to a node with a 10k pull-up to 3V3 and a 1nF filter capacitor.
+and two fan headers. One shared PWM output feeds both fans through a 74LVC2G07
+open drain buffer, so the control signal is not inverted and both fans always
+run at the same speed. Each fan reports back on its own tachometer, which
+returns through a 1k series resistor to a node with a 10k pull-up to 3V3 and a
+1nF filter capacitor.
 
-===== ========= ================
-Fan   PWM       Tachometer
-===== ========= ================
-FAN1  IO9       IO10
-FAN2  IO12      IO13
-===== ========= ================
+=================== ======
+Signal              Pin
+=================== ======
+FAN_PWM (both fans) IO9
+FAN1_TACH           IO10
+FAN2_TACH           IO11
+=================== ======
 
-The pin map lives in ``esp32/main/board.h``. ``BOARD_FAN_COUNT`` is set to 1 so
-the firmware can be tested on an ESP32-C6-DevKitC-1 with a single fan on IO9 and
-IO10; on that board IO12 and IO13 are the USB D-/D+ lines of the built-in
-USB-JTAG bridge and must be left alone. Set ``BOARD_FAN_COUNT`` to 2 when
-running on the fan-controller PCB.
+The pin map lives in ``esp32/main/board.h``. None of these pins collide with the
+USB-JTAG lines on an ESP32-C6-DevKitC-1 (IO12/IO13), so the same map works on
+the devkit and on the fan-controller PCB.
+
+Flash layout and A/B updates
+----------------------------
+The project is built for an 8MB flash with two equal OTA slots of 0x3F0000, so
+an update is always written to the slot that is not running.
+
+``CONFIG_ESPTOOLPY_FLASHSIZE`` in ``esp32/sdkconfig.defaults`` and the two OTA
+offsets in ``esp32/partitions.csv`` have to agree with each other *and* with the
+hardware. A board whose flash is smaller than the size recorded in the image
+header refuses to start, asserting in ``__esp_system_init_fn_init_flash`` long
+before ``app_main`` runs, which looks like an unexplained boot loop.
+
+``CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`` makes the bootloader start an image
+written by OTA on trial. ``ota_rollback_init()`` is called at the end of
+``app_main()`` and confirms the image once it has stayed up for 60 seconds; if
+it crashes before that, the next boot reverts to the previous image on its own.
+The Info tab shows whether the running image is on trial or confirmed.
+
+Note that a serial flash does not go through the trial, so it is always the way
+to recover a board whose both slots are bad.
+
+Editing ``sdkconfig.defaults`` has no effect once ``sdkconfig`` exists, because
+the defaults only seed it the first time. Delete ``esp32/sdkconfig`` to pick up
+a change::
+
+  rm -f esp32/sdkconfig esp32/sdkconfig.old && idf.py build
 
 Installation
 ------------
@@ -70,34 +101,51 @@ Setting                 Default                 Description
 MQTT server             192.168.0.253           Broker address
 MQTT port               1883                    Broker port
 MQTT base topic         fan_controller          Root of the status and command topics
-Temperature topic       sensors/+/temperature   Subscription the temperatures arrive on
+Cabinet sensor topic    (see below)             Sensor inside the cabinet, drives the curve
+Intake sensor topic     (see below)             Sensor in the air the fans draw in
 Control mode            auto                    auto follows the curve, manual holds a fixed speed
 Manual duty cycle       50%                     Speed used in manual mode
 Minimum duty cycle      20%                     Speed at or below the curve start temperature
 Failsafe duty cycle     100%                    Speed used when no temperature is available
 Curve start             25.0 C                  Below this the fans run at the minimum duty cycle
 Curve full speed        45.0 C                  At or above this the fans run at 100%
-Sensor timeout          120 s                   A reading older than this is discarded
+Minimum useful delta    2.0 C                   Cabinet minus intake below which cooling is futile
+Sensor timeout          1800 s                  A reading older than this is discarded
 Publish interval        10 s                    How often the status is published
 ======================= ======================= ==================================================
 
+The two sensor topics default to the Zigbee sensors already in the kitchen::
+
+  Cabinet: zigbee2mqtt/kitchen/server-cupboard
+  Intake:  zigbee2mqtt/kitchen/cavity-above-fridge
+
 In automatic mode the duty cycle is interpolated linearly between the minimum
-duty cycle and 100% as the temperature moves from the curve start to the curve
-full speed setting. Several sensors can be subscribed to at once; the hottest
-reading that is still within the sensor timeout drives the fans. When no reading
-is available at all, for instance because the broker is unreachable, the fans
-fall back to the failsafe duty cycle rather than stopping.
+duty cycle and 100% as the cabinet temperature moves from the curve start to the
+curve full speed setting.
+
+The intake sensor then gates that result. The fans can only ever pull the
+cabinet down towards the air they draw in, so when the cabinet is less than the
+minimum useful delta above the intake there is almost nothing to win and the
+fans drop back to the minimum duty cycle instead of running up for no benefit.
+That gate is lifted once the cabinet reaches the curve full speed temperature,
+where moving whatever air is available matters more than efficiency.
+
+When no cabinet reading is available at all, for instance because the sensor
+battery is flat or the broker is unreachable, the fans fall back to the failsafe
+duty cycle rather than stopping.
 
 MQTT interface
 --------------
 Temperature payloads may be a bare number or a JSON object carrying the reading
-under ``temperature``, ``temp`` or ``value``.
+under ``temperature``, ``temp`` or ``value``, which is what zigbee2mqtt
+publishes alongside battery level and link quality.
 
 ============================== ========= ===================================================
 Topic                          Direction Payload
 ============================== ========= ===================================================
-``<temperature topic>``        subscribe Temperature in degrees Celsius
-``<base>/fan/<n>/set``         subscribe Duty cycle 0-100, or ``auto`` to leave manual mode
+``<cabinet sensor topic>``     subscribe Cabinet temperature in degrees Celsius
+``<intake sensor topic>``      subscribe Intake temperature in degrees Celsius
+``<base>/pwm/set``             subscribe Duty cycle 0-100, or ``auto`` to leave manual mode
 ``<base>/mode/set``            subscribe ``auto`` or ``manual``
 ``<base>/status``              publish   Status JSON, retained
 ``<base>/available``           publish   ``online``, or ``offline`` as the last will
@@ -105,7 +153,11 @@ Topic                          Direction Payload
 
 The status payload looks like this::
 
-  {"mode":"auto","temperature":31.5,"fans":[{"id":1,"pwm":53,"rpm":1420}]}
+  {"mode":"auto","pwm":53,"cabinet_c":31.5,"intake_c":22.0,
+   "fans":[{"id":1,"rpm":1420},{"id":2,"rpm":1380}]}
+
+The ``fans`` array carries the measured speed of each fan, so both tachometer
+readings are available from the one retained status topic.
 
 Console
 -------
@@ -115,16 +167,17 @@ connecting to port 23. ``help`` lists everything.
 ==================================== ==============================================
 Command                              Description
 ==================================== ==============================================
-``fan_pwm [-f <n>] <percent>``       Set the duty cycle, switches to manual control
+``fan_pwm <percent>``                Set the duty cycle, switches to manual control
 ``fan_speed [-f <n>]``               Read the tachometer in RPM
-``fan_status``                       Mode, temperature, duty cycle and RPM per fan
+``fan_status``                       Mode, both temperatures, duty cycle and RPM per fan
 ``fan_mode <auto|manual>``           Select temperature driven or manual control
-``temperature [<celsius>]``          Show the controlling temperature, or inject one
+``temperature [-c <c>] [-i <c>]``    Show both sensors, or inject a cabinet/intake reading
 ``config_show``                      Print the stored configuration
 ==================================== ==============================================
 
-``-f`` selects the fan and defaults to 1, so ``fan_pwm 60`` sets fan 1 to 60%
-and ``fan_speed`` reads it back.
+Both fans share one PWM output, so ``fan_pwm 60`` drives them both at 60%.
+``-f`` selects which tachometer to read and defaults to 1, so ``fan_speed -f 2``
+reports the speed of FAN2.
 
 REST interface
 --------------
@@ -135,7 +188,7 @@ Endpoint                     Method Description
 ``/info/get``                GET    Hostname, addresses, firmware version and chip details
 ``/config/get``              GET    Stored configuration
 ``/config/set``              POST   Update the configuration
-``/fan/set``                 POST   ``{"fan":1,"pwm":60}`` or ``{"mode":"auto"}``
+``/fan/set``                 POST   ``{"pwm":60}`` or ``{"mode":"auto"}``
 ``/logs/get``                GET    Recent log output
 ``/update``                  POST   OTA firmware image, reboots on success
 ``/reboot``                  POST   Restart the controller

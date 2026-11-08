@@ -14,33 +14,26 @@
 #include "freertos/task.h"
 
 #define FAN_CONTROL_TASK_PERIOD_MS 500
-#define FAN_CONTROL_SOURCE_MAX_LEN 64
 
 static const char *TAG = "fan_control";
 
 typedef struct
 {
-    char     source[FAN_CONTROL_SOURCE_MAX_LEN];
-    float    celsius;
-    int64_t  timestamp_us;
-    bool     valid;
-} temperature_source_t;
+    float   celsius;
+    int64_t timestamp_us;
+    bool    valid;
+} temperature_reading_t;
 
-static fan_handle_t         s_fans[BOARD_FAN_COUNT];
-static config_data_t        s_config;
-static temperature_source_t s_sources[FAN_CONTROL_MAX_SOURCES];
-static SemaphoreHandle_t    s_lock;
-
-/*
- * Manual duty cycle per fan. The configuration only stores a single value,
- * which seeds every fan at boot, so that fans can still be driven apart from
- * the console or MQTT while the controller is running.
- */
-static uint8_t s_manual_duty[BOARD_FAN_COUNT];
+static fan_pwm_handle_t      s_pwm;
+static fan_tach_handle_t     s_tachs[BOARD_FAN_COUNT];
+static config_data_t         s_config;
+static temperature_reading_t s_readings[FAN_TEMP_COUNT];
+static SemaphoreHandle_t     s_lock;
 
 static void fan_control_task(void *arg);
 static void fan_control_update(void);
-static bool fan_control_hottest(float *celsius);
+static bool fan_control_read(fan_temp_source_t source, float *celsius);
+static const char *fan_control_source_name(fan_temp_source_t source);
 
 esp_err_t fan_control_init(void)
 {
@@ -58,19 +51,26 @@ esp_err_t fan_control_init(void)
         return err;
     }
 
+    err = fan_pwm_init(&board_fan_pwm_config, &s_pwm);
+    if (err != ESP_OK)
+    {
+        ESP_LOGE(TAG, "Failed to initialize fan PWM (%s)", esp_err_to_name(err));
+        return err;
+    }
+    ESP_LOGI(TAG, "Fan PWM initialized on IO%" PRId32 " at %" PRIu32 "Hz", board_fan_pwm_config.gpio_num,
+             board_fan_pwm_config.freq_hz);
+
     for (uint8_t i = 0; i < BOARD_FAN_COUNT; i++)
     {
-        s_manual_duty[i] = s_config.manual_duty;
-
-        err = fan_init(&board_fan_config[i], &s_fans[i]);
+        err = fan_tach_init(&board_fan_tach_config[i], &s_tachs[i]);
         if (err != ESP_OK)
         {
-            ESP_LOGE(TAG, "Failed to initialize fan %u (%s)", (unsigned) (i + 1), esp_err_to_name(err));
+            ESP_LOGE(TAG, "Failed to initialize fan %u tachometer (%s)", (unsigned) (i + 1), esp_err_to_name(err));
             return err;
         }
 
-        ESP_LOGI(TAG, "Fan %u initialized: PWM on IO%" PRId32 ", tachometer on IO%" PRId32, (unsigned) (i + 1),
-                 board_fan_config[i].pwm_gpio_num, board_fan_config[i].tach_gpio_num);
+        ESP_LOGI(TAG, "Fan %u tachometer initialized on IO%" PRId32, (unsigned) (i + 1),
+                 board_fan_tach_config[i].gpio_num);
     }
 
     // Drive the fans once before the first task period so they never idle at 0%
@@ -90,43 +90,37 @@ uint8_t fan_control_get_fan_count(void)
     return BOARD_FAN_COUNT;
 }
 
-esp_err_t fan_control_set_duty(uint8_t index, uint8_t percent)
+esp_err_t fan_control_set_duty(uint8_t percent)
 {
     config_data_t cfg;
 
-    if (index >= BOARD_FAN_COUNT || percent > 100)
+    if (percent > 100)
     {
         return ESP_ERR_INVALID_ARG;
     }
 
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-    s_manual_duty[index] = percent;
-    xSemaphoreGive(s_lock);
-
-    // Commanding a speed takes the controller out of automatic mode. Only the
-    // mode is persisted, the speed itself stays a runtime override.
-    if (config_get(&cfg) == ESP_OK && cfg.fan_mode != FAN_MODE_MANUAL)
+    // Commanding a speed takes the controller out of automatic mode
+    if (config_get(&cfg) != ESP_OK)
     {
-        cfg.fan_mode = FAN_MODE_MANUAL;
-        config_save(&cfg);
-
-        xSemaphoreTake(s_lock, portMAX_DELAY);
-        s_config.fan_mode = FAN_MODE_MANUAL;
-        xSemaphoreGive(s_lock);
+        return ESP_FAIL;
     }
 
-    fan_control_update();
+    cfg.fan_mode    = FAN_MODE_MANUAL;
+    cfg.manual_duty = percent;
+
+    esp_err_t err = config_save(&cfg);
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+
+    fan_control_apply_config(&cfg);
     return ESP_OK;
 }
 
-esp_err_t fan_control_get_duty(uint8_t index, uint8_t *percent)
+esp_err_t fan_control_get_duty(uint8_t *percent)
 {
-    if (index >= BOARD_FAN_COUNT)
-    {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    return fan_get_duty(s_fans[index], percent);
+    return fan_pwm_get_duty(s_pwm, percent);
 }
 
 esp_err_t fan_control_get_rpm(uint8_t index, uint32_t *rpm)
@@ -136,32 +130,7 @@ esp_err_t fan_control_get_rpm(uint8_t index, uint32_t *rpm)
         return ESP_ERR_INVALID_ARG;
     }
 
-    return fan_get_rpm(s_fans[index], rpm);
-}
-
-esp_err_t fan_control_get_status(uint8_t index, fan_status_t *status)
-{
-    esp_err_t err;
-
-    if (index >= BOARD_FAN_COUNT || !status)
-    {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    err = fan_get_duty(s_fans[index], &status->duty);
-    if (err != ESP_OK)
-    {
-        return err;
-    }
-
-    err = fan_get_rpm(s_fans[index], &status->rpm);
-    if (err != ESP_OK)
-    {
-        return err;
-    }
-
-    status->has_tach = fan_has_tach(s_fans[index]);
-    return ESP_OK;
+    return fan_tach_get_rpm(s_tachs[index], rpm);
 }
 
 esp_err_t fan_control_set_mode(fan_mode_t mode)
@@ -201,67 +170,39 @@ fan_mode_t fan_control_get_mode(void)
     return mode;
 }
 
-void fan_control_report_temperature(const char *source, float celsius)
+void fan_control_report_temperature(fan_temp_source_t source, float celsius)
 {
-    int free_slot = -1;
-
-    if (!source)
+    if (source >= FAN_TEMP_COUNT)
     {
         return;
     }
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
-
-    for (int i = 0; i < FAN_CONTROL_MAX_SOURCES; i++)
-    {
-        if (s_sources[i].valid && strncmp(s_sources[i].source, source, FAN_CONTROL_SOURCE_MAX_LEN) == 0)
-        {
-            free_slot = i;
-            break;
-        }
-        if (!s_sources[i].valid && free_slot < 0)
-        {
-            free_slot = i;
-        }
-    }
-
-    if (free_slot < 0)
-    {
-        // All slots taken by other sensors, replace the one we heard from least recently
-        int64_t oldest = INT64_MAX;
-        for (int i = 0; i < FAN_CONTROL_MAX_SOURCES; i++)
-        {
-            if (s_sources[i].timestamp_us < oldest)
-            {
-                oldest    = s_sources[i].timestamp_us;
-                free_slot = i;
-            }
-        }
-    }
-
-    strncpy(s_sources[free_slot].source, source, FAN_CONTROL_SOURCE_MAX_LEN - 1);
-    s_sources[free_slot].source[FAN_CONTROL_SOURCE_MAX_LEN - 1] = '\0';
-    s_sources[free_slot].celsius                                = celsius;
-    s_sources[free_slot].timestamp_us                           = esp_timer_get_time();
-    s_sources[free_slot].valid                                  = true;
-
+    s_readings[source].celsius      = celsius;
+    s_readings[source].timestamp_us = esp_timer_get_time();
+    s_readings[source].valid        = true;
     xSemaphoreGive(s_lock);
 
-    ESP_LOGD(TAG, "Temperature from %s: %.1fC", source, celsius);
+    ESP_LOGD(TAG, "%s temperature: %.1fC", fan_control_source_name(source), celsius);
 }
 
-bool fan_control_get_temperature(float *celsius)
+bool fan_control_get_temperature(fan_temp_source_t source, float *celsius)
 {
-    float hottest;
+    float value;
     bool  available;
 
+    if (source >= FAN_TEMP_COUNT)
+    {
+        return false;
+    }
+
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    available = fan_control_hottest(&hottest);
+    available = fan_control_read(source, &value);
     xSemaphoreGive(s_lock);
 
     if (available && celsius)
     {
-        *celsius = hottest;
+        *celsius = value;
     }
 
     return available;
@@ -275,14 +216,6 @@ void fan_control_apply_config(const config_data_t *cfg)
     }
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    // Editing the configured manual speed re-seeds the per fan runtime overrides
-    if (cfg->manual_duty != s_config.manual_duty)
-    {
-        for (uint8_t i = 0; i < BOARD_FAN_COUNT; i++)
-        {
-            s_manual_duty[i] = cfg->manual_duty;
-        }
-    }
     s_config = *cfg;
     xSemaphoreGive(s_lock);
 
@@ -314,51 +247,51 @@ static void json_append(char *out, size_t len, int *written, const char *fmt, ..
     va_end(args);
 }
 
+/* Append a temperature as a JSON number, or null when the sensor has gone quiet */
+static void json_append_temperature(char *out, size_t len, int *written, const char *name, fan_temp_source_t source)
+{
+    float celsius = 0.0f;
+
+    if (fan_control_get_temperature(source, &celsius))
+    {
+        json_append(out, len, written, ",\"%s\":%.1f", name, celsius);
+    }
+    else
+    {
+        json_append(out, len, written, ",\"%s\":null", name);
+    }
+}
+
 int fan_control_status_json(char *out, size_t len)
 {
-    float   temperature = 0.0f;
-    bool    has_temp    = fan_control_get_temperature(&temperature);
-    int     written     = 0;
-    uint8_t count       = fan_control_get_fan_count();
+    uint8_t duty    = 0;
+    int     written = 0;
 
     if (!out || len == 0)
     {
         return 0;
     }
 
-    json_append(out, len, &written, "{\"mode\":\"%s\",\"temperature\":",
-                fan_control_get_mode() == FAN_MODE_MANUAL ? "manual" : "auto");
+    fan_control_get_duty(&duty);
 
-    if (has_temp)
-    {
-        json_append(out, len, &written, "%.1f", temperature);
-    }
-    else
-    {
-        json_append(out, len, &written, "null");
-    }
+    json_append(out, len, &written, "{\"mode\":\"%s\",\"pwm\":%u",
+                fan_control_get_mode() == FAN_MODE_MANUAL ? "manual" : "auto", (unsigned) duty);
+
+    json_append_temperature(out, len, &written, "cabinet_c", FAN_TEMP_CABINET);
+    json_append_temperature(out, len, &written, "intake_c", FAN_TEMP_INTAKE);
 
     json_append(out, len, &written, ",\"fans\":[");
 
-    for (uint8_t i = 0; i < count; i++)
+    for (uint8_t i = 0; i < BOARD_FAN_COUNT; i++)
     {
-        fan_status_t status = {0};
-        if (fan_control_get_status(i, &status) != ESP_OK)
+        uint32_t rpm = 0;
+
+        if (fan_control_get_rpm(i, &rpm) != ESP_OK)
         {
             continue;
         }
 
-        json_append(out, len, &written, "%s{\"id\":%u,\"pwm\":%u,\"rpm\":", i ? "," : "", (unsigned) (i + 1),
-                    (unsigned) status.duty);
-
-        if (status.has_tach)
-        {
-            json_append(out, len, &written, "%" PRIu32 "}", status.rpm);
-        }
-        else
-        {
-            json_append(out, len, &written, "null}");
-        }
+        json_append(out, len, &written, "%s{\"id\":%u,\"rpm\":%" PRIu32 "}", i ? "," : "", (unsigned) (i + 1), rpm);
     }
 
     json_append(out, len, &written, "]}");
@@ -378,112 +311,116 @@ static void fan_control_task(void *arg)
 }
 
 /*
- * Work out the duty cycle every fan should run at and push it to the hardware.
+ * Work out the duty cycle the fans should run at and push it to the hardware.
  *
  * In manual mode that is simply the stored setting. In automatic mode the
- * temperature is mapped linearly onto min_duty..100% between temp_min_c and
- * temp_max_c. Without a usable temperature the fans fall back to failsafe_duty
- * so a broken sensor or broker never leaves the fans stopped.
+ * cabinet temperature is mapped linearly onto min_duty..100% between
+ * temp_min_c and temp_max_c.
+ *
+ * The intake sensor then gates that result. The fans can only ever pull the
+ * cabinet down towards the air they draw in, so when the cabinet is less than
+ * min_delta_c above the intake there is almost nothing to win and the fans drop
+ * back to min_duty instead of running up for no benefit. That gate is lifted
+ * once the cabinet reaches temp_max_c, where moving whatever air is available
+ * matters more than efficiency.
+ *
+ * Without a usable cabinet reading the fans fall back to failsafe_duty, so a
+ * flat sensor battery or an unreachable broker never leaves them stopped.
  */
 static void fan_control_update(void)
 {
     config_data_t cfg;
-    float         temperature = 0.0f;
-    bool          has_temp;
-    uint8_t       manual[BOARD_FAN_COUNT];
-    uint8_t       curve_duty;
+    float         cabinet = 0.0f;
+    float         intake  = 0.0f;
+    bool          has_cabinet;
+    bool          has_intake;
+    uint8_t       duty;
+    uint8_t       current = 0;
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    cfg      = s_config;
-    has_temp = fan_control_hottest(&temperature);
-    memcpy(manual, s_manual_duty, sizeof(manual));
+    cfg         = s_config;
+    has_cabinet = fan_control_read(FAN_TEMP_CABINET, &cabinet);
+    has_intake  = fan_control_read(FAN_TEMP_INTAKE, &intake);
     xSemaphoreGive(s_lock);
 
-    if (!has_temp)
+    if (cfg.fan_mode == FAN_MODE_MANUAL)
     {
-        curve_duty = cfg.failsafe_duty;
+        duty = cfg.manual_duty;
     }
-    else if (temperature <= cfg.temp_min_c)
+    else if (!has_cabinet)
     {
-        curve_duty = cfg.min_duty;
+        duty = cfg.failsafe_duty;
     }
-    else if (temperature >= cfg.temp_max_c || cfg.temp_max_c <= cfg.temp_min_c)
+    else if (cabinet <= cfg.temp_min_c)
     {
-        curve_duty = 100;
+        duty = cfg.min_duty;
+    }
+    else if (cabinet >= cfg.temp_max_c || cfg.temp_max_c <= cfg.temp_min_c)
+    {
+        duty = 100;
     }
     else
     {
         float span  = cfg.temp_max_c - cfg.temp_min_c;
-        float ratio = (temperature - cfg.temp_min_c) / span;
-        curve_duty  = (uint8_t) (cfg.min_duty + ratio * (100.0f - (float) cfg.min_duty) + 0.5f);
+        float ratio = (cabinet - cfg.temp_min_c) / span;
+        duty        = (uint8_t) (cfg.min_duty + ratio * (100.0f - (float) cfg.min_duty) + 0.5f);
+
+        if (has_intake && (cabinet - intake) < cfg.min_delta_c)
+        {
+            ESP_LOGD(TAG, "Intake at %.1fC is within %.1fC of the cabinet, holding at minimum", intake,
+                     cfg.min_delta_c);
+            duty = cfg.min_duty;
+        }
     }
 
-    for (uint8_t i = 0; i < BOARD_FAN_COUNT; i++)
+    if (duty > 100)
     {
-        uint8_t duty    = (cfg.fan_mode == FAN_MODE_MANUAL) ? manual[i] : curve_duty;
-        uint8_t current = 0;
+        duty = 100;
+    }
 
-        if (!s_fans[i])
-        {
-            continue;
-        }
+    if (fan_pwm_get_duty(s_pwm, &current) == ESP_OK && current == duty)
+    {
+        return;
+    }
 
-        if (duty > 100)
-        {
-            duty = 100;
-        }
-
-        if (fan_get_duty(s_fans[i], &current) == ESP_OK && current == duty)
-        {
-            continue;
-        }
-
-        esp_err_t err = fan_set_duty(s_fans[i], duty);
-        if (err != ESP_OK)
-        {
-            ESP_LOGW(TAG, "Failed to set fan %u to %u%% (%s)", (unsigned) (i + 1), (unsigned) duty,
-                     esp_err_to_name(err));
-        }
-        else
-        {
-            ESP_LOGI(TAG, "Fan %u set to %u%%", (unsigned) (i + 1), (unsigned) duty);
-        }
+    esp_err_t err = fan_pwm_set_duty(s_pwm, duty);
+    if (err != ESP_OK)
+    {
+        ESP_LOGW(TAG, "Failed to set fan PWM to %u%% (%s)", (unsigned) duty, esp_err_to_name(err));
+    }
+    else
+    {
+        ESP_LOGI(TAG, "Fan PWM set to %u%%", (unsigned) duty);
     }
 }
 
+static const char *fan_control_source_name(fan_temp_source_t source)
+{
+    return (source == FAN_TEMP_CABINET) ? "cabinet" : "intake";
+}
+
 /* Caller must hold s_lock */
-static bool fan_control_hottest(float *celsius)
+static bool fan_control_read(fan_temp_source_t source, float *celsius)
 {
     int64_t now     = esp_timer_get_time();
     int64_t timeout = (int64_t) s_config.temp_timeout_s * 1000000;
-    bool    found   = false;
-    float   hottest = 0.0f;
 
-    for (int i = 0; i < FAN_CONTROL_MAX_SOURCES; i++)
+    if (!s_readings[source].valid)
     {
-        if (!s_sources[i].valid)
-        {
-            continue;
-        }
-
-        if (timeout > 0 && (now - s_sources[i].timestamp_us) > timeout)
-        {
-            s_sources[i].valid = false;
-            ESP_LOGW(TAG, "Temperature from %s timed out", s_sources[i].source);
-            continue;
-        }
-
-        if (!found || s_sources[i].celsius > hottest)
-        {
-            hottest = s_sources[i].celsius;
-            found   = true;
-        }
+        return false;
     }
 
-    if (found && celsius)
+    if (timeout > 0 && (now - s_readings[source].timestamp_us) > timeout)
     {
-        *celsius = hottest;
+        s_readings[source].valid = false;
+        ESP_LOGW(TAG, "%s temperature timed out", fan_control_source_name(source));
+        return false;
     }
 
-    return found;
+    if (celsius)
+    {
+        *celsius = s_readings[source].celsius;
+    }
+
+    return true;
 }

@@ -25,6 +25,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "log_buffer.h"
+#include "ota.h"
 #include "lwip/inet.h"
 
 #define STATUS_JSON_MAX_LEN 512
@@ -302,10 +303,10 @@ static esp_err_t info_get_handler(httpd_req_t *req)
     snprintf(resp, sizeof(resp),
              "{\"hostname\":\"%s\",\"ip_address\":\"%s\",\"mac_address\":\"%s\","
              "\"app_version\":\"%s\",\"compile_time\":\"%s %s\",\"idf_version\":\"%s\","
-             "\"mcu\":\"%s\",\"flash\":\"%s\",\"min_heap\":\"%s\",\"fan_count\":%u}",
+             "\"mcu\":\"%s\",\"flash\":\"%s\",\"min_heap\":\"%s\",\"fan_count\":%u,\"ota_state\":\"%s\"}",
              hostname ? hostname : "", ip_str, mac_str, app_desc ? app_desc->version : "",
              app_desc ? app_desc->date : "", app_desc ? app_desc->time : "", app_desc ? app_desc->idf_ver : "", mcu_str,
-             flash_str, heap_str, (unsigned) fan_control_get_fan_count());
+             flash_str, heap_str, (unsigned) fan_control_get_fan_count(), ota_running_state());
 
     httpd_resp_set_type(req, "application/json");
     httpd_resp_send(req, resp, HTTPD_RESP_USE_STRLEN);
@@ -400,15 +401,18 @@ static esp_err_t config_get_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
-    char resp[640];
+    char resp[768];
     snprintf(resp, sizeof(resp),
-             "{\"mqtt_server\":\"%s\",\"mqtt_port\":%u,\"mqtt_topic\":\"%s\",\"mqtt_temp_topic\":\"%s\","
+             "{\"mqtt_server\":\"%s\",\"mqtt_port\":%u,\"mqtt_topic\":\"%s\","
+             "\"mqtt_cabinet_topic\":\"%s\",\"mqtt_intake_topic\":\"%s\","
              "\"fan_mode\":\"%s\",\"manual_duty\":%u,\"min_duty\":%u,\"failsafe_duty\":%u,"
-             "\"temp_min_c\":%.1f,\"temp_max_c\":%.1f,\"temp_timeout_s\":%u,\"publish_s\":%u}",
-             config.mqtt_server, (unsigned) config.mqtt_port, config.mqtt_topic, config.mqtt_temp_topic,
-             config.fan_mode == FAN_MODE_MANUAL ? "manual" : "auto", (unsigned) config.manual_duty,
-             (unsigned) config.min_duty, (unsigned) config.failsafe_duty, config.temp_min_c, config.temp_max_c,
-             (unsigned) config.temp_timeout_s, (unsigned) config.publish_s);
+             "\"temp_min_c\":%.1f,\"temp_max_c\":%.1f,\"min_delta_c\":%.1f,"
+             "\"temp_timeout_s\":%u,\"publish_s\":%u}",
+             config.mqtt_server, (unsigned) config.mqtt_port, config.mqtt_topic, config.mqtt_cabinet_topic,
+             config.mqtt_intake_topic, config.fan_mode == FAN_MODE_MANUAL ? "manual" : "auto",
+             (unsigned) config.manual_duty, (unsigned) config.min_duty, (unsigned) config.failsafe_duty,
+             config.temp_min_c, config.temp_max_c, config.min_delta_c, (unsigned) config.temp_timeout_s,
+             (unsigned) config.publish_s);
 
     httpd_resp_set_type(req, "application/json");
     httpd_resp_send(req, resp, HTTPD_RESP_USE_STRLEN);
@@ -490,7 +494,8 @@ static esp_err_t config_set_handler(httpd_req_t *req)
 
     config_set_string(json, "mqtt_server", config.mqtt_server, CONFIG_MQTT_SERVER_MAX_LEN);
     config_set_string(json, "mqtt_topic", config.mqtt_topic, CONFIG_MQTT_TOPIC_MAX_LEN);
-    config_set_string(json, "mqtt_temp_topic", config.mqtt_temp_topic, CONFIG_MQTT_TOPIC_MAX_LEN);
+    config_set_string(json, "mqtt_cabinet_topic", config.mqtt_cabinet_topic, CONFIG_MQTT_TOPIC_MAX_LEN);
+    config_set_string(json, "mqtt_intake_topic", config.mqtt_intake_topic, CONFIG_MQTT_TOPIC_MAX_LEN);
     config_set_u16(json, "mqtt_port", &config.mqtt_port, 1, 65535);
     config_set_u16(json, "temp_timeout_s", &config.temp_timeout_s, 0, 3600);
     config_set_u16(json, "publish_s", &config.publish_s, 1, 3600);
@@ -499,6 +504,7 @@ static esp_err_t config_set_handler(httpd_req_t *req)
     config_set_duty(json, "failsafe_duty", &config.failsafe_duty);
     config_set_temperature(json, "temp_min_c", &config.temp_min_c);
     config_set_temperature(json, "temp_max_c", &config.temp_max_c);
+    config_set_temperature(json, "min_delta_c", &config.min_delta_c);
 
     cJSON *fan_mode = cJSON_GetObjectItem(json, "fan_mode");
     if (fan_mode && cJSON_IsString(fan_mode))
@@ -527,8 +533,9 @@ static esp_err_t config_set_handler(httpd_req_t *req)
 }
 
 /*
- * POST /fan/set with {"fan":1,"pwm":60} to drive a fan, or {"mode":"auto"} to
- * hand control back to the temperature curve.
+ * POST /fan/set with {"pwm":60} to drive the fans, or {"mode":"auto"} to hand
+ * control back to the temperature curve. Both fans share one PWM output, so the
+ * duty cycle always applies to all of them.
  */
 static esp_err_t fan_set_handler(httpd_req_t *req)
 {
@@ -588,18 +595,16 @@ static esp_err_t fan_set_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
-    cJSON *fan   = cJSON_GetObjectItem(json, "fan");
-    int    index = (fan && cJSON_IsNumber(fan)) ? fan->valueint : 1;
-    int    duty  = pwm->valueint;
+    int duty = pwm->valueint;
     cJSON_Delete(json);
 
-    if (index < 1 || index > fan_control_get_fan_count() || duty < 0 || duty > 100)
+    if (duty < 0 || duty > 100)
     {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Fan index or duty cycle out of range");
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Duty cycle out of range");
         return ESP_FAIL;
     }
 
-    if (fan_control_set_duty((uint8_t) (index - 1), (uint8_t) duty) != ESP_OK)
+    if (fan_control_set_duty((uint8_t) duty) != ESP_OK)
     {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to set fan speed");
         return ESP_FAIL;

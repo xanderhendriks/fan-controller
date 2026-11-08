@@ -11,13 +11,15 @@ static const char *NVS_NAMESPACE     = "fan_ctrl";
 static const char *NVS_KEY_MQTT_SRV  = "mqtt_server";
 static const char *NVS_KEY_MQTT_PORT = "mqtt_port";
 static const char *NVS_KEY_MQTT_TOP  = "mqtt_topic";
-static const char *NVS_KEY_TEMP_TOP  = "temp_topic";
+static const char *NVS_KEY_CAB_TOP   = "cabinet_topic";
+static const char *NVS_KEY_INT_TOP   = "intake_topic";
 static const char *NVS_KEY_FAN_MODE  = "fan_mode";
 static const char *NVS_KEY_MAN_DUTY  = "manual_duty";
 static const char *NVS_KEY_MIN_DUTY  = "min_duty";
 static const char *NVS_KEY_FS_DUTY   = "failsafe_duty";
 static const char *NVS_KEY_TEMP_MIN  = "temp_min";
 static const char *NVS_KEY_TEMP_MAX  = "temp_max";
+static const char *NVS_KEY_MIN_DELTA = "min_delta";
 static const char *NVS_KEY_TEMP_TMO  = "temp_timeout";
 static const char *NVS_KEY_PUBLISH_S = "publish_s";
 
@@ -36,8 +38,11 @@ static void config_set_defaults(config_data_t *config)
     strncpy(config->mqtt_topic, "fan_controller", CONFIG_MQTT_TOPIC_MAX_LEN - 1);
     config->mqtt_topic[CONFIG_MQTT_TOPIC_MAX_LEN - 1] = '\0';
 
-    strncpy(config->mqtt_temp_topic, "sensors/+/temperature", CONFIG_MQTT_TOPIC_MAX_LEN - 1);
-    config->mqtt_temp_topic[CONFIG_MQTT_TOPIC_MAX_LEN - 1] = '\0';
+    strncpy(config->mqtt_cabinet_topic, "zigbee2mqtt/kitchen/server-cupboard", CONFIG_MQTT_TOPIC_MAX_LEN - 1);
+    config->mqtt_cabinet_topic[CONFIG_MQTT_TOPIC_MAX_LEN - 1] = '\0';
+
+    strncpy(config->mqtt_intake_topic, "zigbee2mqtt/kitchen/cavity-above-fridge", CONFIG_MQTT_TOPIC_MAX_LEN - 1);
+    config->mqtt_intake_topic[CONFIG_MQTT_TOPIC_MAX_LEN - 1] = '\0';
 
     config->mqtt_port      = 1883;
     config->fan_mode       = FAN_MODE_AUTO;
@@ -46,7 +51,11 @@ static void config_set_defaults(config_data_t *config)
     config->failsafe_duty  = 100;
     config->temp_min_c     = 25.0f;
     config->temp_max_c     = 45.0f;
-    config->temp_timeout_s = 120;
+    config->min_delta_c    = 2.0f;
+    /* Battery Zigbee sensors report in bursts and then stay quiet for minutes at
+     * a time, so this has to be far longer than their nominal interval or the
+     * fans drop to the failsafe between every burst. */
+    config->temp_timeout_s = 1800;
     config->publish_s      = 10;
 }
 
@@ -167,7 +176,8 @@ esp_err_t config_init(void)
 
     config_load_string(handle, NVS_KEY_MQTT_SRV, s_current_config.mqtt_server, CONFIG_MQTT_SERVER_MAX_LEN);
     config_load_string(handle, NVS_KEY_MQTT_TOP, s_current_config.mqtt_topic, CONFIG_MQTT_TOPIC_MAX_LEN);
-    config_load_string(handle, NVS_KEY_TEMP_TOP, s_current_config.mqtt_temp_topic, CONFIG_MQTT_TOPIC_MAX_LEN);
+    config_load_string(handle, NVS_KEY_CAB_TOP, s_current_config.mqtt_cabinet_topic, CONFIG_MQTT_TOPIC_MAX_LEN);
+    config_load_string(handle, NVS_KEY_INT_TOP, s_current_config.mqtt_intake_topic, CONFIG_MQTT_TOPIC_MAX_LEN);
     config_load_u16(handle, NVS_KEY_MQTT_PORT, &s_current_config.mqtt_port);
     config_load_u16(handle, NVS_KEY_TEMP_TMO, &s_current_config.temp_timeout_s);
     config_load_u16(handle, NVS_KEY_PUBLISH_S, &s_current_config.publish_s);
@@ -176,6 +186,7 @@ esp_err_t config_init(void)
     config_load_u8(handle, NVS_KEY_FS_DUTY, &s_current_config.failsafe_duty);
     config_load_temperature(handle, NVS_KEY_TEMP_MIN, &s_current_config.temp_min_c);
     config_load_temperature(handle, NVS_KEY_TEMP_MAX, &s_current_config.temp_max_c);
+    config_load_temperature(handle, NVS_KEY_MIN_DELTA, &s_current_config.min_delta_c);
 
     uint8_t mode = (uint8_t) s_current_config.fan_mode;
     config_load_u8(handle, NVS_KEY_FAN_MODE, &mode);
@@ -183,9 +194,10 @@ esp_err_t config_init(void)
 
     nvs_close(handle);
 
-    ESP_LOGI(TAG, "Configuration loaded - MQTT server: %s, port: %u, topic: %s, temperature topic: %s",
-             s_current_config.mqtt_server, (unsigned) s_current_config.mqtt_port, s_current_config.mqtt_topic,
-             s_current_config.mqtt_temp_topic);
+    ESP_LOGI(TAG, "Configuration loaded - MQTT server: %s, port: %u, topic: %s", s_current_config.mqtt_server,
+             (unsigned) s_current_config.mqtt_port, s_current_config.mqtt_topic);
+    ESP_LOGI(TAG, "Cabinet sensor: %s", s_current_config.mqtt_cabinet_topic);
+    ESP_LOGI(TAG, "Intake sensor: %s", s_current_config.mqtt_intake_topic);
     ESP_LOGI(TAG, "Fan mode: %s, manual: %u%%, min: %u%%, failsafe: %u%%, curve: %.1fC..%.1fC",
              s_current_config.fan_mode == FAN_MODE_MANUAL ? "manual" : "auto",
              (unsigned) s_current_config.manual_duty, (unsigned) s_current_config.min_duty,
@@ -229,7 +241,11 @@ esp_err_t config_save(const config_data_t *config)
     }
     if (err == ESP_OK)
     {
-        err = config_save_str(handle, NVS_KEY_TEMP_TOP, config->mqtt_temp_topic);
+        err = config_save_str(handle, NVS_KEY_CAB_TOP, config->mqtt_cabinet_topic);
+    }
+    if (err == ESP_OK)
+    {
+        err = config_save_str(handle, NVS_KEY_INT_TOP, config->mqtt_intake_topic);
     }
     if (err == ESP_OK)
     {
@@ -267,6 +283,10 @@ esp_err_t config_save(const config_data_t *config)
     {
         err = config_save_temperature(handle, NVS_KEY_TEMP_MAX, config->temp_max_c);
     }
+    if (err == ESP_OK)
+    {
+        err = config_save_temperature(handle, NVS_KEY_MIN_DELTA, config->min_delta_c);
+    }
 
     if (err != ESP_OK)
     {
@@ -287,9 +307,8 @@ esp_err_t config_save(const config_data_t *config)
     // Update current config
     memcpy(&s_current_config, config, sizeof(config_data_t));
 
-    ESP_LOGI(TAG, "Configuration saved - MQTT server: %s, port: %u, topic: %s, temperature topic: %s",
-             s_current_config.mqtt_server, (unsigned) s_current_config.mqtt_port, s_current_config.mqtt_topic,
-             s_current_config.mqtt_temp_topic);
+    ESP_LOGI(TAG, "Configuration saved - MQTT server: %s, port: %u, topic: %s", s_current_config.mqtt_server,
+             (unsigned) s_current_config.mqtt_port, s_current_config.mqtt_topic);
 
     return ESP_OK;
 }
