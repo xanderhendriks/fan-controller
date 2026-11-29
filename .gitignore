@@ -8,7 +8,7 @@ esp32/main/assets
 esp32/managed_components
 esp32/node_modules
 kicad/#auto_saved_files#
-kicad/.history/*
+kicad/.history/
 kicad/.konnect/*
 kicad/*.lck
 kicad/fan_controller.step
