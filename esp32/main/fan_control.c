@@ -12,8 +12,13 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "supply.h"
 
 #define FAN_CONTROL_TASK_PERIOD_MS 500
+
+/* Margin the rail has to move back inside the window before the PWM is released
+ * again, so a reading sitting on a threshold does not toggle it every period. */
+#define FAN_SUPPLY_HYSTERESIS_MV 300
 
 static const char *TAG = "fan_control";
 
@@ -30,8 +35,15 @@ static config_data_t         s_config;
 static temperature_reading_t s_readings[FAN_TEMP_COUNT];
 static SemaphoreHandle_t     s_lock;
 
+/* +12V rail state, guarded by s_lock */
+static uint32_t s_supply_mv;
+static bool     s_supply_measured;
+static bool     s_supply_ok;
+static bool     s_supply_checked;
+
 static void fan_control_task(void *arg);
 static void fan_control_update(void);
+static bool fan_control_check_supply(const config_data_t *cfg);
 static bool fan_control_read(fan_temp_source_t source, float *celsius);
 static const char *fan_control_source_name(fan_temp_source_t source);
 
@@ -73,7 +85,8 @@ esp_err_t fan_control_init(void)
                  board_fan_tach_config[i].gpio_num);
     }
 
-    // Drive the fans once before the first task period so they never idle at 0%
+    // Drive the fans once before the first task period so they never idle at 0%.
+    // That needs supply_init() to have run, or the PWM is held until it has.
     fan_control_update();
 
     if (xTaskCreate(fan_control_task, "fan_control", 4096, NULL, 5, NULL) != pdPASS)
@@ -318,7 +331,22 @@ int fan_control_status_json(char *out, size_t len)
         json_append(out, len, &written, "%s{\"id\":%u,\"rpm\":%" PRIu32 "}", i ? "," : "", (unsigned) (i + 1), rpm);
     }
 
-    json_append(out, len, &written, "]}");
+    json_append(out, len, &written, "]");
+
+    uint32_t supply_mv = 0;
+    bool     measured  = false;
+    bool     supply_ok = fan_control_get_supply(&supply_mv, &measured);
+
+    if (measured)
+    {
+        json_append(out, len, &written, ",\"supply_v\":%" PRIu32 ".%02" PRIu32, supply_mv / 1000,
+                    (supply_mv % 1000) / 10);
+    }
+    else
+    {
+        json_append(out, len, &written, ",\"supply_v\":null");
+    }
+    json_append(out, len, &written, ",\"supply_ok\":%s}", supply_ok ? "true" : "false");
 
     return written;
 }
@@ -402,6 +430,12 @@ static void fan_control_update(void)
         duty = 100;
     }
 
+    // The PWM output is only ever written while the fan rail is a proper 12V
+    if (!fan_control_check_supply(&cfg))
+    {
+        return;
+    }
+
     if (fan_pwm_get_duty(s_pwm, &current) == ESP_OK && current == duty)
     {
         return;
@@ -416,6 +450,84 @@ static void fan_control_update(void)
     {
         ESP_LOGI(TAG, "Fan PWM set to %u%%", (unsigned) duty);
     }
+}
+
+/*
+ * Measure the +12V rail and decide whether the fan PWM may be written.
+ *
+ * On a USB PD host that only negotiates 5V, or with the fan supply missing,
+ * the rail sits well outside the window and the PWM output is left exactly as
+ * it is: at power up that is the 0% state fan_pwm_init() configured. Without a
+ * reading at all (no ADC) the rail is treated as out of range too.
+ */
+static bool fan_control_check_supply(const config_data_t *cfg)
+{
+    supply_reading_t reading;
+    bool             measured = supply_read(&reading) == ESP_OK;
+    uint32_t         mv       = measured ? reading.supply_mv : 0;
+    bool             ok;
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+
+    bool     was_ok   = s_supply_ok;
+    bool     first    = !s_supply_checked;
+    uint32_t lo       = cfg->supply_min_mv;
+    uint32_t hi     = cfg->supply_max_mv;
+
+    if (was_ok)
+    {
+        // Already released: only hold again once clearly outside the window
+        lo = lo > FAN_SUPPLY_HYSTERESIS_MV ? lo - FAN_SUPPLY_HYSTERESIS_MV : 0;
+        hi += FAN_SUPPLY_HYSTERESIS_MV;
+    }
+
+    // A saturated input only says the rail is above ~14.6V, never trust it
+    ok = measured && !reading.saturated && mv >= lo && mv <= hi;
+
+    s_supply_mv       = mv;
+    s_supply_measured = measured;
+    s_supply_ok       = ok;
+    s_supply_checked  = true;
+    xSemaphoreGive(s_lock);
+
+    // Report every change, and the very first verdict so a held PWM is visible
+    if (ok != was_ok || first)
+    {
+        if (ok)
+        {
+            ESP_LOGI(TAG, "+12V rail at %" PRIu32 " mV, fan PWM released", mv);
+        }
+        else if (!measured)
+        {
+            ESP_LOGW(TAG, "+12V rail cannot be measured, holding the fan PWM");
+        }
+        else
+        {
+            ESP_LOGW(TAG, "+12V rail at %" PRIu32 " mV is outside %u..%u mV, holding the fan PWM", mv,
+                     (unsigned) cfg->supply_min_mv, (unsigned) cfg->supply_max_mv);
+        }
+    }
+
+    return ok;
+}
+
+bool fan_control_get_supply(uint32_t *mv, bool *measured)
+{
+    bool ok;
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    ok = s_supply_ok;
+    if (mv)
+    {
+        *mv = s_supply_mv;
+    }
+    if (measured)
+    {
+        *measured = s_supply_measured;
+    }
+    xSemaphoreGive(s_lock);
+
+    return ok;
 }
 
 static const char *fan_control_source_name(fan_temp_source_t source)

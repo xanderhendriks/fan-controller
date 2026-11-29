@@ -105,6 +105,17 @@ extern "C"
     void fan_control_apply_config(const config_data_t *cfg);
 
     /**
+     * @brief Last +12V rail verdict of the control loop.
+     *
+     * The fan PWM is only written while this returns true.
+     *
+     * @param mv Receives the last measured rail voltage in millivolts, may be NULL.
+     * @param measured Receives whether that measurement succeeded, may be NULL.
+     * @return true when the rail is inside the configured window.
+     */
+    bool fan_control_get_supply(uint32_t *mv, bool *measured);
+
+    /**
      * @brief Render the full controller state as a JSON object.
      *
      * @param out Destination buffer.

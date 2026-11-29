@@ -35,6 +35,8 @@ extern "C"
         float      min_delta_c;    /* Cabinet minus intake below which cooling achieves little */
         uint16_t   temp_timeout_s; /* A temperature older than this is discarded */
         uint16_t   publish_s;      /* MQTT status publish interval in seconds */
+        uint16_t   supply_min_mv;  /* +12V rail below this holds the fan PWM untouched */
+        uint16_t   supply_max_mv;  /* +12V rail above this holds the fan PWM untouched */
     } config_data_t;
 
     /**

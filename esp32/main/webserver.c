@@ -30,6 +30,9 @@
 
 #define STATUS_JSON_MAX_LEN 512
 
+/* Highest rail voltage the window may name, just under the sense saturation */
+#define SUPPLY_WINDOW_MAX_MV 14500
+
 static const char *TAG = "webserver";
 
 static config_apply_cb s_config_apply_cb  = NULL;
@@ -407,12 +410,12 @@ static esp_err_t config_get_handler(httpd_req_t *req)
              "\"mqtt_cabinet_topic\":\"%s\",\"mqtt_intake_topic\":\"%s\","
              "\"fan_mode\":\"%s\",\"manual_duty\":%u,\"min_duty\":%u,\"failsafe_duty\":%u,"
              "\"temp_min_c\":%.1f,\"temp_max_c\":%.1f,\"min_delta_c\":%.1f,"
-             "\"temp_timeout_s\":%u,\"publish_s\":%u}",
+             "\"temp_timeout_s\":%u,\"publish_s\":%u,\"supply_min_mv\":%u,\"supply_max_mv\":%u}",
              config.mqtt_server, (unsigned) config.mqtt_port, config.mqtt_topic, config.mqtt_cabinet_topic,
              config.mqtt_intake_topic, config.fan_mode == FAN_MODE_MANUAL ? "manual" : "auto",
              (unsigned) config.manual_duty, (unsigned) config.min_duty, (unsigned) config.failsafe_duty,
              config.temp_min_c, config.temp_max_c, config.min_delta_c, (unsigned) config.temp_timeout_s,
-             (unsigned) config.publish_s);
+             (unsigned) config.publish_s, (unsigned) config.supply_min_mv, (unsigned) config.supply_max_mv);
 
     httpd_resp_set_type(req, "application/json");
     httpd_resp_send(req, resp, HTTPD_RESP_USE_STRLEN);
@@ -505,6 +508,9 @@ static esp_err_t config_set_handler(httpd_req_t *req)
     config_set_temperature(json, "temp_min_c", &config.temp_min_c);
     config_set_temperature(json, "temp_max_c", &config.temp_max_c);
     config_set_temperature(json, "min_delta_c", &config.min_delta_c);
+    // Bounded by what the sense divider can read: it saturates around 14.6V
+    config_set_u16(json, "supply_min_mv", &config.supply_min_mv, 1000, SUPPLY_WINDOW_MAX_MV);
+    config_set_u16(json, "supply_max_mv", &config.supply_max_mv, 1000, SUPPLY_WINDOW_MAX_MV);
 
     cJSON *fan_mode = cJSON_GetObjectItem(json, "fan_mode");
     if (fan_mode && cJSON_IsString(fan_mode))
@@ -513,6 +519,13 @@ static esp_err_t config_set_handler(httpd_req_t *req)
     }
 
     cJSON_Delete(json);
+
+    // An empty window would hold the fan PWM forever
+    if (config.supply_min_mv >= config.supply_max_mv)
+    {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Supply minimum must be below the maximum");
+        return ESP_FAIL;
+    }
 
     esp_err_t err = config_save(&config);
     if (err != ESP_OK)

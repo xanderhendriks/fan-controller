@@ -142,6 +142,8 @@ Curve full speed        45.0 C                  At or above this the fans run at
 Minimum useful delta    2.0 C                   Cabinet minus intake below which cooling is futile
 Sensor timeout          1800 s                  A reading older than this is discarded
 Publish interval        10 s                    How often the status and temperatures are published
+Minimum +12V rail       10.8 V                  Below this the fan PWM is not written
+Maximum +12V rail       13.2 V                  Above this the fan PWM is not written
 ======================= ======================= ==================================================
 
 The two sensor topics default to those of the Zigbee sensors the probes
@@ -164,6 +166,12 @@ where moving whatever air is available matters more than efficiency.
 When no cabinet reading is available at all, for instance because the cabinet
 probe is unplugged, the fans fall back to the failsafe duty cycle.
 
+The fan PWM is only written while the +12V rail measured on +12V_SENSE lies
+inside the configured window, with 0.3 V of hysteresis once released. On a USB
+PD host that only offers 5V, or without a fan supply, the output is left as it
+is, which after power-up is 0%. The Control tab shows the rail and whether the
+PWM is released or held, and every change is logged.
+
 MQTT interface
 --------------
 The probe temperatures are published every publish interval, and on connecting,
@@ -185,7 +193,8 @@ Topic                          Direction Payload
 The status payload looks like this::
 
   {"mode":"auto","pwm":53,"cabinet_c":31.5,"intake_c":22.0,
-   "fans":[{"id":1,"rpm":1420},{"id":2,"rpm":1380}]}
+   "fans":[{"id":1,"rpm":1420},{"id":2,"rpm":1380}],
+   "supply_v":12.25,"supply_ok":true}
 
 The ``fans`` array carries the measured speed of each fan, so both tachometer
 readings are available from the one retained status topic.
@@ -205,6 +214,7 @@ Command                              Description
 ``fan_mode <auto|manual>``           Select temperature driven or manual control
 ``temperature [-c <c>] [-i <c>]``    Show both sensors, or inject a cabinet/intake reading
 ``config_show``                      Print the stored configuration
+``supply``                           Measure the +12V fan rail on IO4 (+12V_SENSE)
 ==================================== ==============================================
 
 Both fans share one PWM output, so ``fan_pwm 60`` drives them both at 60%.

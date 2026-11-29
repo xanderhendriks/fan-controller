@@ -78,3 +78,21 @@ ul.tab li a:focus,
     border: 1px solid #ccc;
     border-top: none;
 }
+
+/* +12V sense */
+
+span.supply-state {
+    font-weight: bold;
+    padding: 3px 10px;
+    border-radius: 3px;
+    color: white;
+    background-color: #888;
+}
+
+span.supply-state.released {
+    background-color: #2e8b57;
+}
+
+span.supply-state.held {
+    background-color: #c0392b;
+}

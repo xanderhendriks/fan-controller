@@ -74,6 +74,8 @@ function render_status(data) {
         }
     }
 
+    render_supply_status(data);
+
     if (!data.fans) {
         return;
     }
@@ -83,6 +85,31 @@ function render_status(data) {
     for (var i = 0; i < data.fans.length; i++) {
         var fan = data.fans[i];
         $("#fan_rpm_" + fan.id).text(fan.rpm === null ? "n/a" : fan.rpm + " RPM");
+    }
+}
+
+function format_volts(volts) {
+    if (volts === null || volts === undefined) {
+        return "not measured";
+    }
+    return volts.toFixed(2) + " V";
+}
+
+// The fan PWM is only written while the +12V rail is inside the configured
+// window, so show the rail next to whether the PWM is released or held.
+function render_supply_status(data) {
+    if (data.supply_ok === undefined) {
+        return;
+    }
+
+    $("#status_supply").text(format_volts(data.supply_v));
+
+    var $state = $("#status_supply_state");
+    $state.removeClass("released held");
+    if (data.supply_ok) {
+        $state.text("PWM released").addClass("released");
+    } else {
+        $state.text("PWM held").addClass("held");
     }
 }
 
@@ -261,6 +288,8 @@ function load_config_handler() {
             $("#config_min_delta_c").val(data.min_delta_c != null ? data.min_delta_c : "");
             $("#config_temp_timeout_s").val(data.temp_timeout_s != null ? data.temp_timeout_s : "");
             $("#config_publish_s").val(data.publish_s != null ? data.publish_s : "");
+            $("#config_supply_min_v").val(data.supply_min_mv != null ? (data.supply_min_mv / 1000).toFixed(1) : "");
+            $("#config_supply_max_v").val(data.supply_max_mv != null ? (data.supply_max_mv / 1000).toFixed(1) : "");
             $("#config_status_message").text("Configuration loaded").css("color", "green");
             setTimeout(function () {
                 $("#config_status_message").text("");
@@ -284,8 +313,16 @@ function save_config_handler() {
         temp_max_c: parseFloat($("#config_temp_max_c").val()),
         min_delta_c: parseFloat($("#config_min_delta_c").val()),
         temp_timeout_s: parseInt($("#config_temp_timeout_s").val(), 10),
-        publish_s: parseInt($("#config_publish_s").val(), 10)
+        publish_s: parseInt($("#config_publish_s").val(), 10),
+        supply_min_mv: Math.round(parseFloat($("#config_supply_min_v").val()) * 1000),
+        supply_max_mv: Math.round(parseFloat($("#config_supply_max_v").val()) * 1000)
     };
+
+    // An empty window would hold the fans forever, the device rejects it too
+    if (!(config_data.supply_min_mv < config_data.supply_max_mv)) {
+        $("#config_status_message").text("The minimum +12V rail must be below the maximum").css("color", "red");
+        return;
+    }
 
     $.ajax({
         url: '/config/set',

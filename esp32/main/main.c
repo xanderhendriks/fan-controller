@@ -18,6 +18,7 @@
 #include "nvs_flash.h"
 #include "ota.h"
 #include "provisioning.h"
+#include "supply.h"
 #include "system.h"
 #include "webserver.h"
 #include "wired_temp.h"
@@ -49,6 +50,14 @@ void app_main(void)
 
     // Register config apply callback before webserver may start
     webserver_set_config_apply_callback(apply_config_cb, NULL);
+
+    // Fan control only writes the PWM once it has seen a proper 12V on the fan
+    // rail, so the sense input has to be up first. Without it the PWM stays held.
+    ret = supply_init();
+    if (ret != ESP_OK)
+    {
+        ESP_LOGE(TAG, "+12V sense unavailable, the fan PWM will be held (%s)", esp_err_to_name(ret));
+    }
 
     // Bring the fans up before the network so they are never left stopped
     ESP_ERROR_CHECK(fan_control_init());

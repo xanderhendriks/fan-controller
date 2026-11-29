@@ -38,6 +38,16 @@
 #define BOARD_TEMP_CABINET_GPIO 41
 #define BOARD_TEMP_INTAKE_GPIO  1
 
+/*
+ * +12V_SENSE (module pin 4): IO4, ADC1 channel 3. The fan rail comes in
+ * through R21 100k to R22 27k to GND, with C19 100nF across R22, so 12V shows
+ * up as 2.55V at the pin and the ADC tops out around 14.6V. A host that only
+ * negotiates 5V over USB PD leaves the rail at about 1.06V.
+ */
+#define BOARD_12V_SENSE_GPIO         4
+#define BOARD_12V_SENSE_R_TOP_OHM    100000
+#define BOARD_12V_SENSE_R_BOTTOM_OHM 27000
+
 /* Intel 4-wire fan specification */
 #define BOARD_FAN_PWM_FREQ_HZ 25000
 

@@ -22,6 +22,8 @@ static const char *NVS_KEY_TEMP_MAX  = "temp_max";
 static const char *NVS_KEY_MIN_DELTA = "min_delta";
 static const char *NVS_KEY_TEMP_TMO  = "temp_timeout";
 static const char *NVS_KEY_PUBLISH_S = "publish_s";
+static const char *NVS_KEY_SUP_MIN   = "supply_min_mv";
+static const char *NVS_KEY_SUP_MAX   = "supply_max_mv";
 
 static config_data_t s_current_config;
 
@@ -57,6 +59,10 @@ static void config_set_defaults(config_data_t *config)
      * fans drop to the failsafe between every burst. */
     config->temp_timeout_s = 1800;
     config->publish_s      = 10;
+    /* ATX tolerance on a 12V rail. A USB PD host that only offers 5V sits far
+     * below this, and the sense input saturates around 14.6V. */
+    config->supply_min_mv  = 10800;
+    config->supply_max_mv  = 13200;
 }
 
 static void config_load_u8(nvs_handle_t handle, const char *key, uint8_t *value)
@@ -181,6 +187,8 @@ esp_err_t config_init(void)
     config_load_u16(handle, NVS_KEY_MQTT_PORT, &s_current_config.mqtt_port);
     config_load_u16(handle, NVS_KEY_TEMP_TMO, &s_current_config.temp_timeout_s);
     config_load_u16(handle, NVS_KEY_PUBLISH_S, &s_current_config.publish_s);
+    config_load_u16(handle, NVS_KEY_SUP_MIN, &s_current_config.supply_min_mv);
+    config_load_u16(handle, NVS_KEY_SUP_MAX, &s_current_config.supply_max_mv);
     config_load_u8(handle, NVS_KEY_MAN_DUTY, &s_current_config.manual_duty);
     config_load_u8(handle, NVS_KEY_MIN_DUTY, &s_current_config.min_duty);
     config_load_u8(handle, NVS_KEY_FS_DUTY, &s_current_config.failsafe_duty);
@@ -258,6 +266,14 @@ esp_err_t config_save(const config_data_t *config)
     if (err == ESP_OK)
     {
         err = config_save_u16(handle, NVS_KEY_PUBLISH_S, config->publish_s);
+    }
+    if (err == ESP_OK)
+    {
+        err = config_save_u16(handle, NVS_KEY_SUP_MIN, config->supply_min_mv);
+    }
+    if (err == ESP_OK)
+    {
+        err = config_save_u16(handle, NVS_KEY_SUP_MAX, config->supply_max_mv);
     }
     if (err == ESP_OK)
     {

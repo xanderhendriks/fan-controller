@@ -19,6 +19,7 @@
 #include "lwip/sockets.h"
 #include "lwip/sys.h"
 #include "sdkconfig.h"
+#include "supply.h"
 
 /*
  * The interactive console follows the primary console selected in sdkconfig:
@@ -81,6 +82,8 @@ static int cmd_fan_status(int argc, char **argv);
 static int cmd_fan_mode(int argc, char **argv);
 static int cmd_temperature(int argc, char **argv);
 static int cmd_config_show(int argc, char **argv);
+static esp_err_t register_supply_command(void);
+static int       cmd_supply(int argc, char **argv);
 
 static void    tcp_console_start(void);
 static void    tcp_console_task(void *arg);
@@ -157,6 +160,13 @@ esp_err_t console_start(void)
     if (err != ESP_OK)
     {
         ESP_LOGE(TAG, "Failed to register config_show command (%s)", esp_err_to_name(err));
+        return err;
+    }
+
+    err = register_supply_command();
+    if (err != ESP_OK)
+    {
+        ESP_LOGE(TAG, "Failed to register supply command (%s)", esp_err_to_name(err));
         return err;
     }
 
@@ -465,6 +475,46 @@ static int cmd_temperature(int argc, char **argv)
 
     print_temperature("Cabinet:", FAN_TEMP_CABINET);
     print_temperature("Intake:", FAN_TEMP_INTAKE);
+    return 0;
+}
+
+static esp_err_t register_supply_command(void)
+{
+    const esp_console_cmd_t cmd = {
+        .command  = "supply",
+        .help     = "Measure the +12V fan supply on the +12V_SENSE input",
+        .hint     = NULL,
+        .func     = &cmd_supply,
+        .argtable = NULL,
+    };
+
+    return esp_console_cmd_register(&cmd);
+}
+
+static int cmd_supply(int argc, char **argv)
+{
+    supply_reading_t reading;
+
+    (void) argc;
+    (void) argv;
+
+    esp_err_t err = supply_read(&reading);
+    if (err != ESP_OK)
+    {
+        printf("Failed to read the supply (%s)\n", esp_err_to_name(err));
+        return 1;
+    }
+
+    printf("+12V rail: %s%" PRIu32 ".%02" PRIu32 " V\n", reading.saturated ? ">= " : "",
+           reading.supply_mv / 1000, (reading.supply_mv % 1000) / 10);
+    printf("Pin:       %" PRIu32 " mV (raw %d%s)\n", reading.pin_mv, reading.raw,
+           reading.calibrated ? "" : ", uncalibrated");
+
+    if (reading.saturated)
+    {
+        printf("The ADC is at full scale, the rail is at or above this value\n");
+    }
+
     return 0;
 }
 
