@@ -236,3 +236,24 @@ Endpoint                     Method Description
 ``/reboot``                  POST   Restart the controller
 ``/ws``                      GET    WebSocket pushing the status whenever it changes
 ============================ ====== ==========================================================
+
+Mechanical parts
+----------------
+The printed parts are modelled in build123d under ``mechanical/``. Each script
+writes STEP and STL files (and DXF outlines for cut parts) to an ``out/`` folder
+next to it:
+
+============================================================ ==========================================
+Script                                                       Part
+============================================================ ==========================================
+``mechanical/vent_cover/vent_cover_rectangular.py``          Two-fan exhaust cassette with damper lid
+``mechanical/rear_exhaust_grille/rear_exhaust_grille.py``    Snap-in grille for the cabinet back panel
+============================================================ ==========================================
+
+The devcontainer has build123d and the OCP CAD Viewer bridge installed in a
+separate Python environment, so they cannot disturb ESP-IDF. Run the scripts
+with ``cad-python``, for example::
+
+  cad-python mechanical/rear_exhaust_grille/rear_exhaust_grille.py
+
+With the OCP CAD Viewer extension open, the part is also shown in VS Code.

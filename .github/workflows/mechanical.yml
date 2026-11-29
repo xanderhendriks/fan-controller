@@ -54,15 +54,18 @@ jobs:
       - name: Export vent cover
         run: python mechanical/vent_cover/vent_cover_rectangular.py
 
+      - name: Export rear exhaust grille
+        run: python mechanical/rear_exhaust_grille/rear_exhaust_grille.py
+
       - name: Collect release assets
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p dist
           # <part>.<ext> becomes <part>-<version>.<ext>
-          for file in mechanical/vent_cover/out/*.step \
-                      mechanical/vent_cover/out/*.stl \
-                      mechanical/vent_cover/out/*.dxf; do
+          for file in mechanical/*/out/*.step \
+                      mechanical/*/out/*.stl \
+                      mechanical/*/out/*.dxf; do
             name=$(basename "$file")
             cp "$file" "dist/${name%.*}-${VERSION}.${name##*.}"
           done
@@ -103,8 +106,8 @@ jobs:
             echo "## Files"
             echo
             echo "- \`.stl\`: printed parts, already in print orientation"
-            echo "- \`.step\`: the same parts as solids, plus the full assembly"
-            echo "- \`.dxf\`: outlines of the cut parts (mylar flaps, fly mesh)"
+            echo "- \`.step\`: the same parts as solids, plus the vent cover assembly"
+            echo "- \`.dxf\`: outlines of the vent cover's cut parts (mylar flaps, fly mesh)"
             echo
             echo "## Changes"
             echo
