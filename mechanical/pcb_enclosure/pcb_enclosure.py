@@ -50,7 +50,7 @@ PCB_TOP = PCB_T
 
 USB_X = 138.17                               # J1 receptacle centre (STEP bbox)
 USB_Z = 3.26                                 # receptacle axis height
-SW = {"RST": (154.05, -101.56), "BOOT": (154.10, -93.94)}   # SW1, SW2
+SW = {"RESET": (154.05, -101.56), "BOOT": (154.10, -93.94)}   # SW1, SW2
 SW_TOP = 3.5                                 # KMR2 actuator top
 ANT_Y = (-103.5, -83.5)                      # ESP32 antenna span along left edge (+1 mm)
 ESP_Y_BACK = -84.45                          # back edge of the ESP32 module
@@ -72,7 +72,7 @@ SPLIT_ABOVE_PCB = 6.4 # base wall height above the PCB top under the lid
 LID_PLATE = 1.8
 CEIL_CLR = 1.0        # above the tallest part under the lid (C17, z = 9.3)
 TALLEST_UNDER_LID = 9.3
-LID_BACK_Y = -78.0    # back face of the lid (KiCad y 78.0)
+LID_BACK_Y = -76.5    # back face of the lid (KiCad y 76.5)
 LID_BACK_T = 1.6
 SKIRT_GAP = 0.15      # skirt-to-base-wall fit
 SKIRT_T = 1.3
@@ -99,7 +99,7 @@ MOUNT_TABS = True     # floor-level screw tabs for fixing the box in place
 TAB_Y = (-112.0, -64.0)
 TAB_W, TAB_L, TAB_T, TAB_HOLE = 10.0, 9.0, 3.0, 4.2
 
-LABELS = True         # engrave RST / BOOT on the lid
+LABELS = True         # engrave RESET / BOOT on the lid
 LABEL_SIZE, LABEL_DEPTH = 3.0, 0.4
 
 # ----------------------------------------------------------------- derived
@@ -117,8 +117,10 @@ Z_CEIL = TALLEST_UNDER_LID + CEIL_CLR
 Z_TOP = Z_CEIL + LID_PLATE
 SKIRT_IN = SKIRT_GAP + SKIRT_T      # skirt inner face, inset from the cavity wall
 # The lid's back wall runs down to the cover over the full width, so the base walls
-# step down just in front of it: at the back edge of the back pair of snap windows.
-Y_STEP = HOOK_Y[1] + HOOK_W / 2 + 0.3
+# step down just in front of it, leaving this much wall behind the back snap windows.
+WINDOW_EDGE = 1.5
+Y_STEP = HOOK_Y[1] + HOOK_W / 2 + 0.3 + WINDOW_EDGE
+assert LID_BACK_Y - Y_STEP >= 1.5, "the lid back wall over the stepped-down base wall is too thin"
 
 
 # ================================================================== helpers
