@@ -1,0 +1,2 @@
+# CAD toolchain for the scripts in this folder; used by .github/workflows/mechanical.yml.
+build123d==0.13.0
