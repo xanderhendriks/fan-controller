@@ -26,6 +26,7 @@
 #include "freertos/task.h"
 #include "log_buffer.h"
 #include "ota.h"
+#include "sdkconfig.h"
 #include "lwip/inet.h"
 
 #define STATUS_JSON_MAX_LEN 512
@@ -206,6 +207,14 @@ static void ws_push_task(void *arg)
         {
             if (s_ws_fds[i] != -1)
             {
+                // A purged socket's fd can be reused by a plain HTTP connection
+                if (httpd_ws_get_fd_info(s_server, s_ws_fds[i]) != HTTPD_WS_CLIENT_WEBSOCKET)
+                {
+                    ESP_LOGI(TAG, "WebSocket client fd=%d closed", s_ws_fds[i]);
+                    s_ws_fds[i] = -1;
+                    continue;
+                }
+
                 esp_err_t err = httpd_ws_send_frame_async(s_server, s_ws_fds[i], &frame);
                 if (err != ESP_OK)
                 {
@@ -340,27 +349,45 @@ static esp_err_t ota_post_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
-    char buf[1024];
-    int  remaining = req->content_len;
+    /* On the heap: esp_ota_end() verifies the whole image and needs most of the
+     * HTTP server task's stack for itself. */
+    const int buf_len = 1024;
+    char     *buf     = malloc(buf_len);
+    if (!buf)
+    {
+        esp_ota_abort(ota_handle);
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Out of memory");
+        return ESP_FAIL;
+    }
+
+    int remaining = req->content_len;
     while (remaining > 0)
     {
-        int received = httpd_req_recv(req, buf, remaining > (int) sizeof(buf) ? (int) sizeof(buf) : remaining);
+        int received = httpd_req_recv(req, buf, remaining > buf_len ? buf_len : remaining);
+        if (received == HTTPD_SOCK_ERR_TIMEOUT)
+        {
+            // Slow Wi-Fi: keep waiting rather than abandon a half written image
+            continue;
+        }
         if (received <= 0)
         {
-            esp_ota_end(ota_handle);
+            free(buf);
+            esp_ota_abort(ota_handle);
             httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "OTA receive failed");
             return ESP_FAIL;
         }
         err = esp_ota_write(ota_handle, buf, received);
         if (err != ESP_OK)
         {
-            esp_ota_end(ota_handle);
+            free(buf);
+            esp_ota_abort(ota_handle);
             ESP_LOGE(TAG, "esp_ota_write failed (%s)", esp_err_to_name(err));
             httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "OTA write failed");
             return ESP_FAIL;
         }
         remaining -= received;
     }
+    free(buf);
 
     err = esp_ota_end(ota_handle);
     if (err != ESP_OK)
@@ -656,6 +683,14 @@ void webserver_start(void)
 
     config.uri_match_fn     = httpd_uri_match_wildcard;
     config.max_uri_handlers = 14;
+    /* Handlers keep a config_data_t on the stack and call into fan control and
+     * NVS, which leaves the 4 kB default with too little margin. */
+    config.stack_size = 8192;
+    /* Every open browser tab holds a WebSocket plus keep-alive connections. Once
+     * the pool is exhausted new connections are dropped, which locks everyone out
+     * of the UI, so recycle the least recently used socket instead. */
+    config.max_open_sockets = CONFIG_LWIP_MAX_SOCKETS - 6;
+    config.lru_purge_enable = true;
 
     ESP_LOGI(TAG, "Starting HTTP server on port %d", config.server_port);
     if (httpd_start(&s_server, &config) != ESP_OK)
