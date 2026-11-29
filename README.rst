@@ -15,7 +15,7 @@ It provides:
 
 - A web interface for monitoring, configuration and over-the-air firmware updates
 - MQTT: subscribes to temperature sensors, publishes status, accepts commands
-- A console over UART and TCP for controlling the fans and reading their speed
+- A console over USB and TCP for controlling the fans and reading their speed
 
 Hardware
 --------
@@ -29,14 +29,15 @@ returns through a 1k series resistor to a node with a 10k pull-up to 3V3 and a
 =================== ======
 Signal              Pin
 =================== ======
-FAN_PWM (both fans) IO9
-FAN1_TACH           IO10
-FAN2_TACH           IO11
+FAN_PWM (both fans) IO21
+FAN1_TACH           IO38
+FAN2_TACH           IO14
 =================== ======
 
 The pin map lives in ``esp32/main/board.h``. None of these pins collide with the
-USB-JTAG lines on an ESP32-C6-DevKitC-1 (IO12/IO13), so the same map works on
-the devkit and on the fan-controller PCB.
+ESP32-S3 native USB lines (IO19/IO20), the strapping pins (IO0/3/45/46) or the
+module's flash and PSRAM, so the same map works on an ESP32-S3-DevKit-Lipo and
+on the fan-controller PCB.
 
 Flash layout and A/B updates
 ----------------------------
@@ -69,18 +70,22 @@ Installation
 Build the code:
   ``npm install
   npm run web:build
-  idf.py set-target esp32c6
+  idf.py set-target esp32s3
   idf.py build``
 
 The ``web:build`` step bundles ``esp32/web_src`` into a single self contained
 page in ``esp32/main/assets``, which is then embedded in the firmware image. It
 has to run at least once before the first ``idf.py build``.
 
-Program the target:
-  ``idf.py flash``
+Program the target over the ESP32-S3's built-in USB-Serial-JTAG port, which
+shows up as ``/dev/ttyACM0``:
+  ``idf.py -p /dev/ttyACM0 flash``
 
-Monitor the debug output:
-  ``idf.py monitor``
+Monitor the debug output on the same port:
+  ``idf.py -p /dev/ttyACM0 monitor``
+
+On WSL2, attach the board with ``usbipd attach --wsl --busid <BUSID>
+--auto-attach`` so it comes back after every reset during flashing.
 
 Provisioning
 ------------
@@ -161,8 +166,9 @@ readings are available from the one retained status topic.
 
 Console
 -------
-The console is available on the UART and, once the device is on the network, by
-connecting to port 23. ``help`` lists everything.
+The console is available on the USB-Serial-JTAG port and, once the device is on
+the network, by connecting to port 23. To move it back to UART0, drop
+``CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG`` from ``esp32/sdkconfig.defaults``. ``help`` lists everything.
 
 ==================================== ==============================================
 Command                              Description

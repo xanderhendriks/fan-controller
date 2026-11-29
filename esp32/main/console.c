@@ -9,7 +9,6 @@
 
 #include "argtable3/argtable3.h"
 #include "config.h"
-#include "driver/uart.h"
 #include "esp_console.h"
 #include "esp_log.h"
 #include "esp_vfs.h"
@@ -20,6 +19,19 @@
 #include "lwip/sockets.h"
 #include "lwip/sys.h"
 #include "sdkconfig.h"
+
+/*
+ * The interactive console follows the primary console selected in sdkconfig:
+ * the chip's built-in USB-Serial-JTAG port (/dev/ttyACM0 on the host, the same
+ * port used for flashing) or UART0.
+ */
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+#include "driver/usb_serial_jtag.h"
+#define CONSOLE_TRANSPORT "USB-Serial-JTAG"
+#else
+#include "driver/uart.h"
+#define CONSOLE_TRANSPORT "UART"
+#endif
 
 #define CONSOLE_PROMPT "fan_controller> "
 
@@ -89,12 +101,18 @@ esp_err_t console_start(void)
     repl_config.prompt                    = CONSOLE_PROMPT;
     repl_config.max_cmdline_length        = 64;
 
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+    esp_console_dev_usb_serial_jtag_config_t repl_usb = ESP_CONSOLE_DEV_USB_SERIAL_JTAG_CONFIG_DEFAULT();
+
+    err = esp_console_new_repl_usb_serial_jtag(&repl_usb, &repl_config, &s_repl);
+#else
     esp_console_dev_uart_config_t repl_uart = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
 
     err = esp_console_new_repl_uart(&repl_uart, &repl_config, &s_repl);
+#endif
     if (err != ESP_OK)
     {
-        ESP_LOGE(TAG, "Failed to create UART REPL (%s)", esp_err_to_name(err));
+        ESP_LOGE(TAG, "Failed to create " CONSOLE_TRANSPORT " REPL (%s)", esp_err_to_name(err));
         return err;
     }
 
@@ -530,7 +548,15 @@ static ssize_t tcp_console_write(int fd, const void *data, size_t size)
 
     if (data && size > 0)
     {
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+        /* With no host reading the port the TX buffer never drains, so only
+         * wait for space while a host is attached; otherwise drop the output
+         * instead of stalling every log call. */
+        TickType_t wait = usb_serial_jtag_is_connected() ? pdMS_TO_TICKS(20) : 0;
+        usb_serial_jtag_write_bytes(data, size, wait);
+#else
         uart_write_bytes(CONFIG_ESP_CONSOLE_UART_NUM, data, size);
+#endif
     }
 
     if (data && size > 0 && s_tcp_client_lock && xSemaphoreTake(s_tcp_client_lock, 0) == pdTRUE)

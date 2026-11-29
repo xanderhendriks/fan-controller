@@ -10,19 +10,22 @@
  * series resistor to a node with a 10k pull-up to 3V3 and a 1nF filter
  * capacitor.
  *
- * FAN_PWM (both fans): IO9
- * FAN1_TACH:           IO10
- * FAN2_TACH:           IO11
+ * Taken from the ESP32-S3-WROOM-1 pads on the PCB:
  *
- * None of these collide with the USB-JTAG lines on an ESP32-C6-DevKitC-1
- * (IO12/IO13), so this pin map works unchanged on the devkit and on the
- * fan-controller PCB.
+ * FAN_PWM (both fans): IO21 (module pin 23)
+ * FAN1_TACH:           IO38 (module pin 31)
+ * FAN2_TACH:           IO14 (module pin 22)
+ *
+ * None of these collide with the ESP32-S3 native USB lines (IO19/IO20), the
+ * strapping pins (IO0/3/45/46) or the module's flash and octal PSRAM
+ * (IO26-37), so this pin map works unchanged on an ESP32-S3-DevKit-Lipo and on
+ * the fan-controller PCB.
  */
 #define BOARD_FAN_COUNT 2
 
-#define BOARD_FAN_PWM_GPIO   9
-#define BOARD_FAN1_TACH_GPIO 10
-#define BOARD_FAN2_TACH_GPIO 11
+#define BOARD_FAN_PWM_GPIO   21
+#define BOARD_FAN1_TACH_GPIO 38
+#define BOARD_FAN2_TACH_GPIO 14
 
 /* Intel 4-wire fan specification */
 #define BOARD_FAN_PWM_FREQ_HZ 25000

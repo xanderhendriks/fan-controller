@@ -6,7 +6,7 @@
       "sdkconfigDefaults": []
     },
     "env": {},
-    "idfTarget": "esp32c6",
+    "idfTarget": "esp32s3",
     "flashBaudRate": "",
     "monitorBaudRate": "",
     "openOCD": {

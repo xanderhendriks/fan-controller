@@ -28,5 +28,5 @@ direct_dependencies:
 - espressif/mqtt
 - idf
 manifest_hash: e53763ff4cd01fd6ee08927ee5f6713c4bdfbdcac140c800139479118603eefc
-target: esp32c6
+target: esp32s3
 version: 2.0.0
