@@ -264,6 +264,10 @@ anything collides::
 
   cad-python mechanical/pcb_enclosure/pcb_enclosure.py fan_controller_1.0.step
 
+``mechanical/render_previews.py`` renders two PNG views of each design into its
+``out/`` folder; give it the PCB STEP export to show the board in the
+enclosure. The mechanical release shows them in its notes.
+
 The devcontainer has build123d and the OCP CAD Viewer bridge installed in a
 separate Python environment, so they cannot disturb ESP-IDF. Run the scripts
 with ``cad-python``, for example::

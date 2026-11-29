@@ -6,6 +6,7 @@ RUN <<EOF
     apt-get install -y \
         clang-format \
         libgl1 \
+        libosmesa6 \
         locales \
         nodejs \
         npm \
@@ -15,13 +16,14 @@ RUN <<EOF
     update-locale LANG=en_US.UTF-8
 EOF
 
-# CAD toolchain for mechanical/: build123d (same version as the mechanical
-# workflow) and the OCP CAD Viewer bridge. It lives in its own virtual
+# CAD toolchain for mechanical/: build123d and VTK (same versions as the
+# mechanical workflow; VTK renders the previews through OSMesa, libosmesa6
+# above) and the OCP CAD Viewer bridge. It lives in its own virtual
 # environment because every shell activates the ESP-IDF Python environment,
 # whose pinned packages it must not disturb. Run the scripts with cad-python.
 RUN <<EOF
     python3 -m venv /opt/cad
-    /opt/cad/bin/pip install --no-cache-dir build123d==0.13.0 ocp_vscode==4.3.0
+    /opt/cad/bin/pip install --no-cache-dir build123d==0.13.0 vtk==9.7.2 ocp_vscode==4.3.0
     printf '#!/bin/sh\nexec /opt/cad/bin/python "$@"\n' > /usr/local/bin/cad-python
     chmod 0755 /usr/local/bin/cad-python
 EOF

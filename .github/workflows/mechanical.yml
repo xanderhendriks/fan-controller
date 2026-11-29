@@ -51,9 +51,13 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install build123d
-        # Same version as the devcontainer (Dockerfile)
-        run: pip install build123d==0.13.0
+      - name: Install build123d and the renderer
+        # Same versions as the devcontainer (Dockerfile). OSMesa lets VTK render
+        # the previews without a display.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libosmesa6
+          pip install build123d==0.13.0 vtk==9.7.2
 
       - name: Export fan cassette
         run: python mechanical/fan_cassette/fan_cassette.py
@@ -68,6 +72,9 @@ jobs:
 
       - name: Export PCB enclosure and check its fit
         run: python mechanical/pcb_enclosure/pcb_enclosure.py pcb/*.step
+
+      - name: Render previews
+        run: python mechanical/render_previews.py pcb/*.step
 
       - name: Generate cutting templates
         env:
@@ -86,7 +93,8 @@ jobs:
           for file in mechanical/*/out/*.step \
                       mechanical/*/out/*.stl \
                       mechanical/*/out/*.dxf \
-                      mechanical/*/out/*.pdf; do
+                      mechanical/*/out/*.pdf \
+                      mechanical/*/out/*.png; do
             name=$(basename "$file")
             cp "$file" "dist/${name%.*}-${VERSION}.${name##*.}"
           done
@@ -120,16 +128,26 @@ jobs:
           path: dist
 
       - name: Write release notes
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
           # Changes under mechanical/ since the previous mechanical release.
           previous=$(git describe --tags --abbrev=0 --match 'mech-v*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+          img() { echo "![$1](${url}/$1-${VERSION}.png)"; }
           {
+            echo "| Fan cassette | Rear exhaust grille | PCB enclosure |"
+            echo "| --- | --- | --- |"
+            echo "| $(img fan_cassette_top) | $(img rear_exhaust_grille_back) | $(img pcb_enclosure_closed) |"
+            echo "| $(img fan_cassette_bottom) | $(img rear_exhaust_grille_front) | $(img pcb_enclosure_open) |"
+            echo
             echo "## Files"
             echo
             echo "- \`.stl\`: printed parts, already in print orientation"
             echo "- \`.step\`: the same parts as solids, plus the fan cassette and PCB enclosure assemblies"
             echo "- \`.dxf\`: outlines of the fan cassette's cut parts (mylar flaps, fly mesh)"
             echo "- \`.pdf\`: 1:1 cutting templates for the cabinet; print at 100 % / 'Actual size'"
+            echo "- \`.png\`: the previews above"
             echo
             echo "The PCB enclosure is checked against the STEP export of the \`${PCB_RELEASE}\` board."
             echo
