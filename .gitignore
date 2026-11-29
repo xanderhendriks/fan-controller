@@ -16,3 +16,4 @@ kicad/fan_controller-backups/*
 kicad/local_library.bak
 kicad/production/**
 kicad/fp-info-cache
+mechanical/**/out/

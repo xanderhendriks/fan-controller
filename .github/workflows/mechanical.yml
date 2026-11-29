@@ -1,0 +1,124 @@
+name: Mechanical
+
+# Generates the printable and cuttable parts on every change under mechanical/.
+# Pushing a tag mech-v<version> (for example mech-v1.0.0) also publishes a release.
+
+on:
+  push:
+    branches: [main]
+    tags: ['mech-v*']
+    paths:
+      - 'mechanical/**'
+      - '.github/workflows/mechanical.yml'
+  pull_request:
+    paths:
+      - 'mechanical/**'
+      - '.github/workflows/mechanical.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: CAD export
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Resolve version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/mech-v* ]]; then
+            version="${GITHUB_REF_NAME#mech-v}"
+          else
+            version="dev-${GITHUB_SHA::7}"
+          fi
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version: $version"
+
+      - name: Setup Python
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: mechanical/requirements.txt
+
+      - name: Install build123d
+        run: pip install -r mechanical/requirements.txt
+
+      - name: Export vent cover
+        run: python mechanical/vent_cover/vent_cover_rectangular.py
+
+      - name: Collect release assets
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          # <part>.<ext> becomes <part>-<version>.<ext>
+          for file in mechanical/vent_cover/out/*.step \
+                      mechanical/vent_cover/out/*.stl \
+                      mechanical/vent_cover/out/*.dxf; do
+            name=$(basename "$file")
+            cp "$file" "dist/${name%.*}-${VERSION}.${name##*.}"
+          done
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          ls -la dist
+
+      - name: Upload mechanical files
+        uses: actions/upload-artifact@v7.0.0
+        with:
+          name: mechanical-${{ steps.version.outputs.version }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    name: Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/mech-v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0 # history and tags, for the changelog
+
+      - name: Download mechanical files
+        uses: actions/download-artifact@v8.0.1
+        with:
+          name: mechanical-${{ needs.build.outputs.version }}
+          path: dist
+
+      - name: Write release notes
+        run: |
+          # Changes under mechanical/ since the previous mechanical release.
+          previous=$(git describe --tags --abbrev=0 --match 'mech-v*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          {
+            echo "## Files"
+            echo
+            echo "- \`.stl\`: printed parts, already in print orientation"
+            echo "- \`.step\`: the same parts as solids, plus the full assembly"
+            echo "- \`.dxf\`: outlines of the cut parts (mylar flaps, fly mesh)"
+            echo
+            echo "## Changes"
+            echo
+            git log --no-merges --pretty='- %s (%h)' "${previous:+${previous}..}${GITHUB_REF_NAME}" -- mechanical/
+          } > notes.md
+          cat notes.md
+
+      - name: Release to GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --verify-tag \
+            --title "Mechanical $VERSION" \
+            --notes-file notes.md \
+            --latest=false
