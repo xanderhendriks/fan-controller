@@ -116,7 +116,7 @@ void ble_provisioning_start(void)
     char service_name[32];
     snprintf(service_name, sizeof(service_name), "fan-controller-%02X%02X%02X", mac[3], mac[4], mac[5]);
 
-    const char *pop = "esp32c6";
+    const char *pop = "nxs";
     ESP_LOGI(TAG, "Starting BLE provisioning, service name: %s, PoP: %s", service_name, pop);
 
     ESP_ERROR_CHECK(wifi_prov_mgr_start_provisioning(WIFI_PROV_SECURITY_1, pop, service_name, NULL));

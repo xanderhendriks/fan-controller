@@ -116,7 +116,7 @@ Provisioning
 ------------
 On first boot the device advertises itself over BLE as ``fan-controller-XXXXXX``
 where XXXXXX is the last three bytes of the MAC address. Use the ESP SoftAP/BLE
-provisioning app with proof of possession ``esp32c6`` to hand it the Wi-Fi
+provisioning app with proof of possession ``nxs`` to hand it the Wi-Fi
 credentials. Once connected it registers the same name as its hostname, so the
 web interface is reachable at ``http://fan-controller-XXXXXX``.
 
