@@ -19,11 +19,9 @@ EOF
 # workflow) and the OCP CAD Viewer bridge. It lives in its own virtual
 # environment because every shell activates the ESP-IDF Python environment,
 # whose pinned packages it must not disturb. Run the scripts with cad-python.
-COPY mechanical/requirements.txt /tmp/mechanical-requirements.txt
 RUN <<EOF
     python3 -m venv /opt/cad
-    /opt/cad/bin/pip install --no-cache-dir -r /tmp/mechanical-requirements.txt ocp_vscode==4.3.0
-    rm /tmp/mechanical-requirements.txt
+    /opt/cad/bin/pip install --no-cache-dir build123d==0.13.0 ocp_vscode==4.3.0
     printf '#!/bin/sh\nexec /opt/cad/bin/python "$@"\n' > /usr/local/bin/cad-python
     chmod 0755 /usr/local/bin/cad-python
 EOF

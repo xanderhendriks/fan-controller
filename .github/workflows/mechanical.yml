@@ -45,11 +45,10 @@ jobs:
         uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.12'
-          cache: pip
-          cache-dependency-path: mechanical/requirements.txt
 
       - name: Install build123d
-        run: pip install -r mechanical/requirements.txt
+        # Same version as the devcontainer (Dockerfile)
+        run: pip install build123d==0.13.0
 
       - name: Export vent cover
         run: python mechanical/vent_cover/vent_cover_rectangular.py

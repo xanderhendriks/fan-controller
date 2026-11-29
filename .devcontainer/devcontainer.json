@@ -1,10 +1,7 @@
 {
     "name": "Fan-Controller container",
     "build": {
-        "dockerfile": "${localWorkspaceFolder}/Dockerfile",
-        // Repository root, so the image can install mechanical/requirements.txt;
-        // .dockerignore keeps everything else out of the build context.
-        "context": ".."
+        "dockerfile": "${localWorkspaceFolder}/Dockerfile"
     },
     "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
     "workspaceFolder": "/workspace/esp32",

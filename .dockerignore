@@ -1,4 +1,0 @@
-# The devcontainer image is built with the repository root as its context, but
-# only needs this file from it. Keeping the rest out keeps the build fast.
-*
-!mechanical/requirements.txt
