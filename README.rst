@@ -246,7 +246,7 @@ next to it:
 ============================================================ ==========================================
 Script                                                       Part
 ============================================================ ==========================================
-``mechanical/vent_cover/vent_cover_rectangular.py``          Two-fan exhaust cassette with damper lid
+``mechanical/fan_cassette/fan_cassette.py``                  Two-fan exhaust cassette with damper lid
 ``mechanical/rear_exhaust_grille/rear_exhaust_grille.py``    Snap-in grille for the cabinet back panel
 ============================================================ ==========================================
 

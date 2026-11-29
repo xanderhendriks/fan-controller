@@ -1,18 +1,18 @@
 """
-vent_cover_rectangular.py - build123d port of the Fusion 360 design
+fan_cassette.py - build123d port of the Fusion 360 design
 "vent_cover_rectangular" (NX Solutions / house): a two-fan exhaust cassette with a
 gravity-flap damper lid.
 
 Assembly coordinates match Fusion: origin at the inner corner of the box walls,
 Z up from the underside of the flange. Units: mm.
 
-Printed parts : cassette, lid, clamp_bar (x2), cable_cover_half (x2)
+Printed parts : body, lid, clamp_bar (x2), cable_cover_half (x2)
 Cut parts     : mylar_comb (x2), fly_mesh   -> DXF outlines
 Purchased     : Arctic P12 Pro fans (STEP from Fusion), FM-0330 rubber pins
 
-Run:  python vent_cover_rectangular.py
-      -> writes ./out/*.step, *.stl, *.dxf and shows the assembly in
-         OCP CAD Viewer if ocp_vscode is installed.
+Run:  python fan_cassette.py
+      -> writes ./out/fan_cassette_*.step, *.stl, *.dxf and shows the assembly
+         in OCP CAD Viewer if ocp_vscode is installed.
 """
 
 from pathlib import Path
@@ -226,7 +226,7 @@ def p12_fan():
 def assembly() -> Compound:
     parts = []
 
-    c = cassette(); c.label, c.color = "cassette", Color("ivory")
+    c = cassette(); c.label, c.color = "body", Color("ivory")
     l = lid(); l.label, l.color = "lid", Color("beige")
     parts += [c, l]
 
@@ -260,30 +260,31 @@ def assembly() -> Compound:
                 p.label, p.color = f"fm0330_{i}{'ab'[sx > 0]}{'ab'[sy > 0]}", Color("black")
                 parts.append(p)
 
-    return Compound(label="vent_cover_rectangular", children=parts)
+    return Compound(label="fan_cassette", children=parts)
 
 
 def export_all():
+    """Every file is named fan_cassette_<part>, so it is clear what it belongs to."""
     OUT.mkdir(exist_ok=True)
     printed = {
-        "cassette": cassette(),  # print flange down
+        "body": cassette(),  # print flange down
         # flipped so it prints with the lid plate on the bed
         "lid": Pos(0, 0, WALL_TOP + LID_T) * mirror(lid(), Plane.XY),
         "clamp_bar": clamp_bar(),
         "cable_cover_half": cable_cover_half(),
     }
     for name, p in printed.items():
-        export_step(p, OUT / f"{name}.step")
-        export_stl(p, OUT / f"{name}.stl")
+        export_step(p, OUT / f"fan_cassette_{name}.step")
+        export_stl(p, OUT / f"fan_cassette_{name}.stl")
         print(f"{name:18s} volume {p.volume / 1000:8.3f} cm3")
 
     for name, sk in {"mylar_comb": mylar_comb_sketch(), "fly_mesh": fly_mesh_sketch()}.items():
         dxf = ExportDXF(unit=Unit.MM)
         dxf.add_shape(sk)
-        dxf.write(OUT / f"{name}.dxf")
+        dxf.write(OUT / f"fan_cassette_{name}.dxf")
 
     asm = assembly()
-    export_step(asm, OUT / "vent_cover_rectangular_assembly.step")
+    export_step(asm, OUT / "fan_cassette_assembly.step")
     return asm
 
 

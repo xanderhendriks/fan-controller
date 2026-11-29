@@ -50,8 +50,8 @@ jobs:
         # Same version as the devcontainer (Dockerfile)
         run: pip install build123d==0.13.0
 
-      - name: Export vent cover
-        run: python mechanical/vent_cover/vent_cover_rectangular.py
+      - name: Export fan cassette
+        run: python mechanical/fan_cassette/fan_cassette.py
 
       - name: Export rear exhaust grille
         run: python mechanical/rear_exhaust_grille/rear_exhaust_grille.py
@@ -105,8 +105,8 @@ jobs:
             echo "## Files"
             echo
             echo "- \`.stl\`: printed parts, already in print orientation"
-            echo "- \`.step\`: the same parts as solids, plus the vent cover assembly"
-            echo "- \`.dxf\`: outlines of the vent cover's cut parts (mylar flaps, fly mesh)"
+            echo "- \`.step\`: the same parts as solids, plus the fan cassette assembly"
+            echo "- \`.dxf\`: outlines of the fan cassette's cut parts (mylar flaps, fly mesh)"
             echo
             echo "## Changes"
             echo
