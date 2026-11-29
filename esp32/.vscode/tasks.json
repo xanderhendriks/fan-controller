@@ -7,7 +7,7 @@
             "command": "openocd",
             "args": [
                 "-f",
-                "board/esp32c6-builtin.cfg"
+                "board/esp32s3-builtin.cfg"
             ],
             "isBackground": true,
             "problemMatcher": {
