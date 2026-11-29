@@ -483,8 +483,8 @@ static int cmd_config_show(int argc, char **argv)
 
     printf("MQTT server:       %s:%u\n", cfg.mqtt_server, (unsigned) cfg.mqtt_port);
     printf("MQTT base topic:   %s\n", cfg.mqtt_topic);
-    printf("Cabinet topic:     %s\n", cfg.mqtt_cabinet_topic);
-    printf("Intake topic:      %s\n", cfg.mqtt_intake_topic);
+    printf("Cabinet publish:   %s\n", cfg.mqtt_cabinet_topic);
+    printf("Intake publish:    %s\n", cfg.mqtt_intake_topic);
     printf("Mode:              %s\n", cfg.fan_mode == FAN_MODE_MANUAL ? "manual" : "auto");
     printf("Manual duty:       %u%%\n", (unsigned) cfg.manual_duty);
     printf("Minimum duty:      %u%%\n", (unsigned) cfg.min_duty);

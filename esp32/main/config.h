@@ -24,8 +24,8 @@ extern "C"
         char       mqtt_server[CONFIG_MQTT_SERVER_MAX_LEN];
         uint16_t   mqtt_port;
         char       mqtt_topic[CONFIG_MQTT_TOPIC_MAX_LEN];         /* Base topic for status and commands */
-        char       mqtt_cabinet_topic[CONFIG_MQTT_TOPIC_MAX_LEN]; /* Sensor inside the cabinet, drives the curve */
-        char       mqtt_intake_topic[CONFIG_MQTT_TOPIC_MAX_LEN];  /* Sensor in the air the fans draw in */
+        char       mqtt_cabinet_topic[CONFIG_MQTT_TOPIC_MAX_LEN]; /* Where the cabinet probe reading is published */
+        char       mqtt_intake_topic[CONFIG_MQTT_TOPIC_MAX_LEN];  /* Where the intake probe reading is published */
         fan_mode_t fan_mode;
         uint8_t    manual_duty;    /* Duty cycle used in manual mode, percent */
         uint8_t    min_duty;       /* Duty cycle at or below temp_min_c, percent */

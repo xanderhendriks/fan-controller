@@ -196,8 +196,8 @@ esp_err_t config_init(void)
 
     ESP_LOGI(TAG, "Configuration loaded - MQTT server: %s, port: %u, topic: %s", s_current_config.mqtt_server,
              (unsigned) s_current_config.mqtt_port, s_current_config.mqtt_topic);
-    ESP_LOGI(TAG, "Cabinet sensor: %s", s_current_config.mqtt_cabinet_topic);
-    ESP_LOGI(TAG, "Intake sensor: %s", s_current_config.mqtt_intake_topic);
+    ESP_LOGI(TAG, "Cabinet temperature topic: %s", s_current_config.mqtt_cabinet_topic);
+    ESP_LOGI(TAG, "Intake temperature topic: %s", s_current_config.mqtt_intake_topic);
     ESP_LOGI(TAG, "Fan mode: %s, manual: %u%%, min: %u%%, failsafe: %u%%, curve: %.1fC..%.1fC",
              s_current_config.fan_mode == FAN_MODE_MANUAL ? "manual" : "auto",
              (unsigned) s_current_config.manual_duty, (unsigned) s_current_config.min_duty,

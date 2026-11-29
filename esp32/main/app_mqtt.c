@@ -5,11 +5,11 @@
 #include <string.h>
 #include <strings.h>
 
-#include "cJSON.h"
 #include "config.h"
 #include "esp_log.h"
 #include "fan_control.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "mqtt_client.h"
 
@@ -23,53 +23,164 @@ static char s_topic_available[MQTT_TOPIC_BUF_LEN];
 static char s_topic_pwm_set[MQTT_TOPIC_BUF_LEN];
 static char s_topic_mode_set[MQTT_TOPIC_BUF_LEN];
 
+#define MQTT_WORKER_STACK_SIZE 4096
+
+/*
+ * The client handle is shared between the worker that (re)creates it, the
+ * periodic status publisher and anyone calling mqtt_publish_status(). It is
+ * only ever read or swapped while holding s_client_lock, and the lock is never
+ * held across esp_mqtt_client_stop(), which waits for the MQTT task to exit and
+ * would otherwise deadlock against an event handler that publishes.
+ */
+static SemaphoreHandle_t        s_client_lock;
 static esp_mqtt_client_handle_t s_client;
-static bool                     s_started;
-static bool                     s_publish_task_started;
-static config_data_t            s_cfg_cached;
+
+/*
+ * Restarting the client blocks until the MQTT task has exited, which can take
+ * as long as a network timeout. That must never happen on the HTTP server or
+ * event loop task, so callers only record the wanted configuration in
+ * s_requested_cfg and wake the worker, which does the restart on its own stack.
+ */
+static SemaphoreHandle_t s_request_lock;
+static config_data_t     s_requested_cfg;
+static bool              s_start_requested;
+static TaskHandle_t      s_worker_task;
+
+/* Owned by the worker; the event handler reads it while that client runs */
+static config_data_t s_cfg_cached;
 
 static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data);
+static void mqtt_worker_task(void *arg);
+static void mqtt_restart_client(void);
 static void mqtt_publish_task(void *arg);
-static void handle_temperature_message(fan_temp_source_t source, const char *data, int data_len);
-static void handle_pwm_set_message(const char *data, int data_len);
-static void handle_mode_set_message(const char *data, int data_len);
-static bool parse_temperature(const char *payload, float *celsius);
+static void publish_status_on(esp_mqtt_client_handle_t client);
+static void publish_temperatures_on(esp_mqtt_client_handle_t client);
+static void mqtt_publish_temperatures(void);
+static bool mqtt_settings_differ(const config_data_t *a, const config_data_t *b);
+static bool mqtt_init_once(void);
+static void handle_pwm_set_message(esp_mqtt_client_handle_t client, const char *data, int data_len);
+static void handle_mode_set_message(esp_mqtt_client_handle_t client, const char *data, int data_len);
 static bool topic_matches(const char *pattern, const char *topic, int topic_len);
+
+static bool mqtt_init_once(void)
+{
+    if (s_worker_task)
+    {
+        return true;
+    }
+
+    s_client_lock  = xSemaphoreCreateMutex();
+    s_request_lock = xSemaphoreCreateMutex();
+    if (!s_client_lock || !s_request_lock)
+    {
+        ESP_LOGE(TAG, "Failed to create MQTT locks");
+        return false;
+    }
+
+    if (xTaskCreate(mqtt_worker_task, "mqtt_worker", MQTT_WORKER_STACK_SIZE, NULL, 4, &s_worker_task) != pdPASS)
+    {
+        ESP_LOGE(TAG, "Failed to start MQTT worker task");
+        s_worker_task = NULL;
+        return false;
+    }
+
+    if (xTaskCreate(mqtt_publish_task, "mqtt_publish", 4096, NULL, 4, NULL) != pdPASS)
+    {
+        ESP_LOGW(TAG, "Failed to start status publish task");
+    }
+
+    return true;
+}
 
 void mqtt_client_start(void)
 {
-    if (s_started)
+    // Called from the event loop task on every new IP address
+    if (s_start_requested || !mqtt_init_once())
     {
         return;
     }
 
-    // Loaded straight into the cached copy: this runs on the event loop task,
-    // whose stack is too small to hold a config_data_t of its own.
-    if (config_get(&s_cfg_cached) != ESP_OK)
+    xSemaphoreTake(s_request_lock, portMAX_DELAY);
+    // Loaded straight into the static copy: the event loop task's stack is too
+    // small to hold a config_data_t of its own.
+    esp_err_t err = config_get(&s_requested_cfg);
+    if (err == ESP_OK)
+    {
+        s_start_requested = true;
+    }
+    xSemaphoreGive(s_request_lock);
+
+    if (err != ESP_OK)
     {
         ESP_LOGE(TAG, "Failed to load MQTT config");
         return;
     }
 
-    mqtt_client_apply_config(&s_cfg_cached);
+    xTaskNotifyGive(s_worker_task);
 }
 
 void mqtt_client_apply_config(const config_data_t *cfg)
 {
-    if (!cfg)
+    if (!cfg || !mqtt_init_once())
     {
         return;
     }
 
-    if (s_client)
+    xSemaphoreTake(s_request_lock, portMAX_DELAY);
+    // Fan curve and duty settings do not concern the broker connection, so
+    // saving those must not tear the connection down.
+    bool restart = !s_start_requested || mqtt_settings_differ(&s_requested_cfg, cfg);
+    if (restart)
     {
-        esp_mqtt_client_stop(s_client);
-        esp_mqtt_client_destroy(s_client);
-        s_client = NULL;
+        s_requested_cfg   = *cfg;
+        s_start_requested = true;
     }
-    s_started = false;
+    xSemaphoreGive(s_request_lock);
 
-    s_cfg_cached = *cfg;
+    if (restart)
+    {
+        ESP_LOGI(TAG, "MQTT settings changed, restarting client");
+        xTaskNotifyGive(s_worker_task);
+    }
+}
+
+static bool mqtt_settings_differ(const config_data_t *a, const config_data_t *b)
+{
+    return a->mqtt_port != b->mqtt_port || strcmp(a->mqtt_server, b->mqtt_server) != 0 ||
+           strcmp(a->mqtt_topic, b->mqtt_topic) != 0 || strcmp(a->mqtt_cabinet_topic, b->mqtt_cabinet_topic) != 0 ||
+           strcmp(a->mqtt_intake_topic, b->mqtt_intake_topic) != 0;
+}
+
+static void mqtt_worker_task(void *arg)
+{
+    (void) arg;
+
+    while (true)
+    {
+        // Several requests arriving during one restart collapse into a single pass
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        mqtt_restart_client();
+    }
+}
+
+static void mqtt_restart_client(void)
+{
+    // Detach the old client first so nobody publishes on it while it is torn down
+    xSemaphoreTake(s_client_lock, portMAX_DELAY);
+    esp_mqtt_client_handle_t old = s_client;
+    s_client                     = NULL;
+    xSemaphoreGive(s_client_lock);
+
+    if (old)
+    {
+        esp_mqtt_client_stop(old);
+        esp_mqtt_client_destroy(old);
+    }
+
+    // The old client's task has exited, so its event handler no longer reads this
+    xSemaphoreTake(s_request_lock, portMAX_DELAY);
+    s_cfg_cached = s_requested_cfg;
+    xSemaphoreGive(s_request_lock);
 
     snprintf(s_topic_status, sizeof(s_topic_status), "%s/status", s_cfg_cached.mqtt_topic);
     snprintf(s_topic_available, sizeof(s_topic_available), "%s/available", s_cfg_cached.mqtt_topic);
@@ -87,48 +198,98 @@ void mqtt_client_apply_config(const config_data_t *cfg)
         .session.last_will.retain       = 1,
     };
 
-    s_client = esp_mqtt_client_init(&cfg_cli);
-    if (!s_client)
+    esp_mqtt_client_handle_t client = esp_mqtt_client_init(&cfg_cli);
+    if (!client)
     {
         ESP_LOGE(TAG, "Failed to init MQTT client");
         return;
     }
 
-    esp_mqtt_client_register_event(s_client, ESP_EVENT_ANY_ID, mqtt_event_handler, NULL);
+    esp_mqtt_client_register_event(client, ESP_EVENT_ANY_ID, mqtt_event_handler, NULL);
 
-    if (esp_mqtt_client_start(s_client) != ESP_OK)
+    if (esp_mqtt_client_start(client) != ESP_OK)
     {
         ESP_LOGE(TAG, "Failed to start MQTT client");
+        esp_mqtt_client_destroy(client);
         return;
     }
 
-    s_started = true;
-    ESP_LOGI(TAG, "MQTT client started against %s", uri);
+    xSemaphoreTake(s_client_lock, portMAX_DELAY);
+    s_client = client;
+    xSemaphoreGive(s_client_lock);
 
-    if (!s_publish_task_started)
+    ESP_LOGI(TAG, "MQTT client started against %s", uri);
+}
+
+/*
+ * Publish on a client the caller knows to be alive. The MQTT event handler uses
+ * this with its own client: taking s_client_lock there is unnecessary and
+ * could stall the MQTT task behind a publish from another task.
+ */
+static void publish_status_on(esp_mqtt_client_handle_t client)
+{
+    char payload[MQTT_STATUS_JSON_MAX_LEN];
+
+    fan_control_status_json(payload, sizeof(payload));
+    esp_mqtt_client_publish(client, s_topic_status, payload, 0, 1, 1);
+}
+
+/*
+ * The wired probes on the board replaced the Zigbee sensors that used to sit in
+ * the cabinet and the fridge cavity, so their readings go out on those sensors'
+ * topics in the same shape zigbee2mqtt used: a JSON object with "temperature".
+ * Anything that consumed the old sensors keeps working unchanged. A probe that
+ * is missing or has timed out publishes nothing rather than a stale value.
+ */
+static void publish_temperature_on(esp_mqtt_client_handle_t client, fan_temp_source_t source, const char *topic)
+{
+    float celsius;
+    char  payload[32];
+
+    if (!topic[0] || !fan_control_get_temperature(source, &celsius))
     {
-        if (xTaskCreate(mqtt_publish_task, "mqtt_publish", 4096, NULL, 4, NULL) == pdPASS)
-        {
-            s_publish_task_started = true;
-        }
-        else
-        {
-            ESP_LOGW(TAG, "Failed to start status publish task");
-        }
+        return;
     }
+
+    snprintf(payload, sizeof(payload), "{\"temperature\":%.1f}", celsius);
+    esp_mqtt_client_publish(client, topic, payload, 0, 0, 0);
+}
+
+static void publish_temperatures_on(esp_mqtt_client_handle_t client)
+{
+    publish_temperature_on(client, FAN_TEMP_CABINET, s_cfg_cached.mqtt_cabinet_topic);
+    publish_temperature_on(client, FAN_TEMP_INTAKE, s_cfg_cached.mqtt_intake_topic);
 }
 
 void mqtt_publish_status(void)
 {
-    char payload[MQTT_STATUS_JSON_MAX_LEN];
-
-    if (!s_client)
+    if (!s_client_lock)
     {
         return;
     }
 
-    fan_control_status_json(payload, sizeof(payload));
-    esp_mqtt_client_publish(s_client, s_topic_status, payload, 0, 1, 1);
+    // Held across the publish so the worker cannot destroy the client under us
+    xSemaphoreTake(s_client_lock, portMAX_DELAY);
+    if (s_client)
+    {
+        publish_status_on(s_client);
+    }
+    xSemaphoreGive(s_client_lock);
+}
+
+static void mqtt_publish_temperatures(void)
+{
+    if (!s_client_lock)
+    {
+        return;
+    }
+
+    xSemaphoreTake(s_client_lock, portMAX_DELAY);
+    if (s_client)
+    {
+        publish_temperatures_on(s_client);
+    }
+    xSemaphoreGive(s_client_lock);
 }
 
 static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data)
@@ -143,13 +304,12 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
         case MQTT_EVENT_CONNECTED:
             ESP_LOGI(TAG, "Connected");
             esp_mqtt_client_publish(event->client, s_topic_available, "online", 0, 1, 1);
-            esp_mqtt_client_subscribe(event->client, s_cfg_cached.mqtt_cabinet_topic, 0);
-            esp_mqtt_client_subscribe(event->client, s_cfg_cached.mqtt_intake_topic, 0);
             esp_mqtt_client_subscribe(event->client, s_topic_pwm_set, 1);
             esp_mqtt_client_subscribe(event->client, s_topic_mode_set, 1);
-            ESP_LOGI(TAG, "Subscribed to cabinet sensor %s and intake sensor %s", s_cfg_cached.mqtt_cabinet_topic,
-                     s_cfg_cached.mqtt_intake_topic);
-            mqtt_publish_status();
+            ESP_LOGI(TAG, "Publishing cabinet temperature to %s and intake temperature to %s",
+                     s_cfg_cached.mqtt_cabinet_topic, s_cfg_cached.mqtt_intake_topic);
+            publish_status_on(event->client);
+            publish_temperatures_on(event->client);
             break;
         case MQTT_EVENT_DISCONNECTED:
             ESP_LOGW(TAG, "Disconnected");
@@ -158,19 +318,11 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
             ESP_LOGD(TAG, "Data received on %.*s: %.*s", event->topic_len, event->topic, event->data_len, event->data);
             if (topic_matches(s_topic_mode_set, event->topic, event->topic_len))
             {
-                handle_mode_set_message(event->data, event->data_len);
+                handle_mode_set_message(event->client, event->data, event->data_len);
             }
             else if (topic_matches(s_topic_pwm_set, event->topic, event->topic_len))
             {
-                handle_pwm_set_message(event->data, event->data_len);
-            }
-            else if (topic_matches(s_cfg_cached.mqtt_cabinet_topic, event->topic, event->topic_len))
-            {
-                handle_temperature_message(FAN_TEMP_CABINET, event->data, event->data_len);
-            }
-            else if (topic_matches(s_cfg_cached.mqtt_intake_topic, event->topic, event->topic_len))
-            {
-                handle_temperature_message(FAN_TEMP_INTAKE, event->data, event->data_len);
+                handle_pwm_set_message(event->client, event->data, event->data_len);
             }
             break;
         default:
@@ -223,72 +375,11 @@ static bool topic_matches(const char *pattern, const char *topic, int topic_len)
     return pattern[p] == '\0' && t == topic_len;
 }
 
-static void handle_temperature_message(fan_temp_source_t source, const char *data, int data_len)
-{
-    /* zigbee2mqtt publishes the whole device state, so the payload is a JSON
-     * object with the reading under "temperature" alongside battery and
-     * linkquality. A bare number is accepted too. */
-    char        payload[256];
-    const char *name     = (source == FAN_TEMP_CABINET) ? "Cabinet" : "Intake";
-    int         copy_len = data_len < (int) sizeof(payload) - 1 ? data_len : (int) sizeof(payload) - 1;
-
-    memcpy(payload, data, copy_len);
-    payload[copy_len] = '\0';
-
-    float celsius = 0.0f;
-    if (!parse_temperature(payload, &celsius))
-    {
-        ESP_LOGW(TAG, "Unparsable %s temperature: %s", name, payload);
-        return;
-    }
-
-    ESP_LOGI(TAG, "%s temperature %.1fC", name, celsius);
-    fan_control_report_temperature(source, celsius);
-}
-
-/*
- * Accept either a bare number or a JSON object carrying the reading under one
- * of the field names commonly used by Home Assistant, Tasmota and ESPHome.
- */
-static bool parse_temperature(const char *payload, float *celsius)
-{
-    static const char *fields[] = {"temperature", "temp", "value", "Temperature"};
-
-    char *endptr = NULL;
-    float value  = strtof(payload, &endptr);
-    if (endptr != payload)
-    {
-        *celsius = value;
-        return true;
-    }
-
-    cJSON *json = cJSON_Parse(payload);
-    if (!json)
-    {
-        return false;
-    }
-
-    bool parsed = false;
-    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++)
-    {
-        cJSON *item = cJSON_GetObjectItem(json, fields[i]);
-        if (item && cJSON_IsNumber(item))
-        {
-            *celsius = (float) item->valuedouble;
-            parsed   = true;
-            break;
-        }
-    }
-
-    cJSON_Delete(json);
-    return parsed;
-}
-
 /*
  * Speed commands arrive on <base>/pwm/set. Both fans are driven from one
  * shared PWM output, so a command always applies to all of them.
  */
-static void handle_pwm_set_message(const char *data, int data_len)
+static void handle_pwm_set_message(esp_mqtt_client_handle_t client, const char *data, int data_len)
 {
     char payload[16];
     int  copy_len = data_len < (int) sizeof(payload) - 1 ? data_len : (int) sizeof(payload) - 1;
@@ -300,7 +391,7 @@ static void handle_pwm_set_message(const char *data, int data_len)
     {
         fan_control_set_mode(FAN_MODE_AUTO);
         ESP_LOGI(TAG, "Switched to automatic control");
-        mqtt_publish_status();
+        publish_status_on(client);
         return;
     }
 
@@ -315,11 +406,11 @@ static void handle_pwm_set_message(const char *data, int data_len)
     if (fan_control_set_duty((uint8_t) duty) == ESP_OK)
     {
         ESP_LOGI(TAG, "Fans commanded to %lu%%", duty);
-        mqtt_publish_status();
+        publish_status_on(client);
     }
 }
 
-static void handle_mode_set_message(const char *data, int data_len)
+static void handle_mode_set_message(esp_mqtt_client_handle_t client, const char *data, int data_len)
 {
     char payload[16];
     int  copy_len = data_len < (int) sizeof(payload) - 1 ? data_len : (int) sizeof(payload) - 1;
@@ -342,7 +433,7 @@ static void handle_mode_set_message(const char *data, int data_len)
     }
 
     ESP_LOGI(TAG, "Control mode set to %s", payload);
-    mqtt_publish_status();
+    publish_status_on(client);
 }
 
 static void mqtt_publish_task(void *arg)
@@ -361,5 +452,6 @@ static void mqtt_publish_task(void *arg)
 
         vTaskDelay(pdMS_TO_TICKS((uint32_t) interval * 1000u));
         mqtt_publish_status();
+        mqtt_publish_temperatures();
     }
 }

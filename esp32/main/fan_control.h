@@ -80,6 +80,17 @@ extern "C"
     void fan_control_report_temperature(fan_temp_source_t source, float celsius);
 
     /**
+     * @brief Forget the reading of a sensor that is no longer there.
+     *
+     * Called when a probe stops answering, so its last value is not shown or
+     * acted on until the timeout runs out. A cabinet without a reading puts the
+     * fans on the failsafe duty cycle straight away.
+     *
+     * @param source Which sensor went away.
+     */
+    void fan_control_clear_temperature(fan_temp_source_t source);
+
+    /**
      * @brief Read the last temperature from one of the sensors.
      *
      * @param source Which sensor to read.

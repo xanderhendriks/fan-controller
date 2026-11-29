@@ -186,6 +186,30 @@ void fan_control_report_temperature(fan_temp_source_t source, float celsius)
     ESP_LOGD(TAG, "%s temperature: %.1fC", fan_control_source_name(source), celsius);
 }
 
+void fan_control_clear_temperature(fan_temp_source_t source)
+{
+    bool was_valid;
+
+    if (source >= FAN_TEMP_COUNT)
+    {
+        return;
+    }
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    was_valid                = s_readings[source].valid;
+    s_readings[source].valid = false;
+    xSemaphoreGive(s_lock);
+
+    if (was_valid)
+    {
+        ESP_LOGW(TAG, "%s temperature no longer available%s", fan_control_source_name(source),
+                 source == FAN_TEMP_CABINET ? ", fans on the failsafe duty cycle" : "");
+    }
+
+    // Act on it now rather than at the next control period
+    fan_control_update();
+}
+
 bool fan_control_get_temperature(fan_temp_source_t source, float *celsius)
 {
     float value;
@@ -325,7 +349,7 @@ static void fan_control_task(void *arg)
  * matters more than efficiency.
  *
  * Without a usable cabinet reading the fans fall back to failsafe_duty, so a
- * flat sensor battery or an unreachable broker never leaves them stopped.
+ * missing or failed cabinet probe never leaves them stopped.
  */
 static void fan_control_update(void)
 {

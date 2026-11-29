@@ -27,6 +27,17 @@
 #define BOARD_FAN1_TACH_GPIO 38
 #define BOARD_FAN2_TACH_GPIO 14
 
+/*
+ * Wired DS18B20 probes (DFRobot DFR0198), one per JST-XH connector, each on
+ * its own 1-Wire bus with a 4.7k pull-up to the filtered +3.3V_SENS rail and a
+ * 100R series resistor. Taken from the ESP32-S3-WROOM-1 pads on the PCB:
+ *
+ * TEMP_CABINET (J5, module pin 34): IO41
+ * TEMP_FRIDGE  (J3, module pin 39): IO1, the air the fans draw in
+ */
+#define BOARD_TEMP_CABINET_GPIO 41
+#define BOARD_TEMP_INTAKE_GPIO  1
+
 /* Intel 4-wire fan specification */
 #define BOARD_FAN_PWM_FREQ_HZ 25000
 

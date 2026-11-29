@@ -20,6 +20,7 @@
 #include "provisioning.h"
 #include "system.h"
 #include "webserver.h"
+#include "wired_temp.h"
 
 static const char *TAG = "main";
 
@@ -52,6 +53,13 @@ void app_main(void)
     // Bring the fans up before the network so they are never left stopped
     ESP_ERROR_CHECK(fan_control_init());
     ESP_LOGI(TAG, "Fan control initialized for %u fan(s)", (unsigned) fan_control_get_fan_count());
+
+    // The wired probes are the only temperature source; a missing one is searched for again
+    ret = wired_temp_init();
+    if (ret != ESP_OK)
+    {
+        ESP_LOGE(TAG, "Wired temperature probes unavailable (%s)", esp_err_to_name(ret));
+    }
 
     ble_provisioning_start();
 

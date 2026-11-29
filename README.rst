@@ -3,9 +3,9 @@ Fan Controller
 
 Introduction
 ------------
-The Fan Controller drives 4-wire PWM fans from temperatures published by MQTT
-temperature sensors, and reports back the duty cycle it applied together with
-the speed measured on each fan tachometer.
+The Fan Controller drives 4-wire PWM fans from temperatures read by two wired
+DS18B20 probes on the board, and reports back the duty cycle it applied together
+with the speed measured on each fan tachometer.
 
 It works from two sensors with different jobs: one inside the cabinet, which is
 the temperature being regulated, and one in the air the fans draw in, which is
@@ -14,7 +14,7 @@ the coldest the cabinet could ever be driven to.
 It provides:
 
 - A web interface for monitoring, configuration and over-the-air firmware updates
-- MQTT: subscribes to temperature sensors, publishes status, accepts commands
+- MQTT: publishes status and both probe temperatures, accepts commands
 - A console over USB and TCP for controlling the fans and reading their speed
 
 Hardware
@@ -38,6 +38,31 @@ The pin map lives in ``esp32/main/board.h``. None of these pins collide with the
 ESP32-S3 native USB lines (IO19/IO20), the strapping pins (IO0/3/45/46) or the
 module's flash and PSRAM, so the same map works on an ESP32-S3-DevKit-Lipo and
 on the fan-controller PCB.
+
+Wired temperature probes
+~~~~~~~~~~~~~~~~~~~~~~~~
+Two JST-XH connectors take DFRobot DFR0198 waterproof DS18B20 probes, each on
+its own 1-Wire bus with a 4.7k pull-up to the filtered +3.3V_SENS rail. Probe
+wiring: pin 1 black (GND), pin 2 yellow (DATA), pin 3 red (VCC).
+
+================== ========= ====== =================================
+Connector          Sensor    Pin    Notes
+================== ========= ====== =================================
+J5 TEMP CABINET    Cabinet   IO41   Temperature being regulated
+J3 TEMP FRIDGE     Intake    IO1    Air the fans draw in
+================== ========= ====== =================================
+
+The probes are read every 5 seconds at 12-bit resolution. They can be plugged
+in or pulled out at any time: an empty connector is searched again every 30
+seconds, and a probe that misses three reads in a row is dropped and its reading
+cleared, so the web interface and MQTT show no value rather than a stale one; a
+missing cabinet reading puts the fans on the failsafe duty cycle. The probes are
+the only temperature source; each reading is also published over MQTT (see
+below). A value injected with ``temperature -c``/``-i`` is overwritten by the
+next probe reading.
+
+On a bare devkit the internal pull-up is enabled, which is enough for a probe
+on a short lead; add a 4.7k pull-up to 3V3 for the 90cm DFR0198 lead.
 
 Flash layout and A/B updates
 ----------------------------
@@ -106,8 +131,8 @@ Setting                 Default                 Description
 MQTT server             192.168.0.253           Broker address
 MQTT port               1883                    Broker port
 MQTT base topic         fan_controller          Root of the status and command topics
-Cabinet sensor topic    (see below)             Sensor inside the cabinet, drives the curve
-Intake sensor topic     (see below)             Sensor in the air the fans draw in
+Cabinet sensor topic    (see below)             Where the cabinet probe reading is published
+Intake sensor topic     (see below)             Where the intake probe reading is published
 Control mode            auto                    auto follows the curve, manual holds a fixed speed
 Manual duty cycle       50%                     Speed used in manual mode
 Minimum duty cycle      20%                     Speed at or below the curve start temperature
@@ -116,10 +141,11 @@ Curve start             25.0 C                  Below this the fans run at the m
 Curve full speed        45.0 C                  At or above this the fans run at 100%
 Minimum useful delta    2.0 C                   Cabinet minus intake below which cooling is futile
 Sensor timeout          1800 s                  A reading older than this is discarded
-Publish interval        10 s                    How often the status is published
+Publish interval        10 s                    How often the status and temperatures are published
 ======================= ======================= ==================================================
 
-The two sensor topics default to the Zigbee sensors already in the kitchen::
+The two sensor topics default to those of the Zigbee sensors the probes
+replaced, so whatever consumed those sensors keeps receiving readings::
 
   Cabinet: zigbee2mqtt/kitchen/server-cupboard
   Intake:  zigbee2mqtt/kitchen/cavity-above-fridge
@@ -135,21 +161,21 @@ fans drop back to the minimum duty cycle instead of running up for no benefit.
 That gate is lifted once the cabinet reaches the curve full speed temperature,
 where moving whatever air is available matters more than efficiency.
 
-When no cabinet reading is available at all, for instance because the sensor
-battery is flat or the broker is unreachable, the fans fall back to the failsafe
-duty cycle rather than stopping.
+When no cabinet reading is available at all, for instance because the cabinet
+probe is unplugged, the fans fall back to the failsafe duty cycle.
 
 MQTT interface
 --------------
-Temperature payloads may be a bare number or a JSON object carrying the reading
-under ``temperature``, ``temp`` or ``value``, which is what zigbee2mqtt
-publishes alongside battery level and link quality.
+The probe temperatures are published every publish interval, and on connecting,
+as ``{"temperature":27.3}``, the shape zigbee2mqtt used for the sensors these
+topics belonged to. They are not retained, and a probe without a current reading
+publishes nothing. The controller no longer subscribes to these topics.
 
 ============================== ========= ===================================================
 Topic                          Direction Payload
 ============================== ========= ===================================================
-``<cabinet sensor topic>``     subscribe Cabinet temperature in degrees Celsius
-``<intake sensor topic>``      subscribe Intake temperature in degrees Celsius
+``<cabinet sensor topic>``     publish   ``{"temperature":<cabinet probe C>}``
+``<intake sensor topic>``      publish   ``{"temperature":<intake probe C>}``
 ``<base>/pwm/set``             subscribe Duty cycle 0-100, or ``auto`` to leave manual mode
 ``<base>/mode/set``            subscribe ``auto`` or ``manual``
 ``<base>/status``              publish   Status JSON, retained
