@@ -1,7 +1,10 @@
 {
     "name": "Fan-Controller container",
     "build": {
-        "dockerfile": "${localWorkspaceFolder}/Dockerfile"
+        "dockerfile": "${localWorkspaceFolder}/Dockerfile",
+        // Repository root, so the image can install mechanical/requirements.txt;
+        // .dockerignore keeps everything else out of the build context.
+        "context": ".."
     },
     "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
     "workspaceFolder": "/workspace/esp32",
@@ -28,11 +31,15 @@
                     "editor.defaultFormatter": "ms-vscode.cpptools"
                 },
                 "editor.formatOnSave": true,
-                "cmake.configureOnOpen": false
+                "cmake.configureOnOpen": false,
+                // CAD scripts in mechanical/ run in the build123d environment
+                "python.defaultInterpreterPath": "/opt/cad/bin/python"
             },
             "extensions": [
                 "benkosoftware.plantumlviewer",
+                "bernhard-42.ocp-cad-viewer",
                 "espressif.esp-idf-extension",
+                "ms-python.python",
                 "ms-vscode.cpptools-extension-pack"
             ]
         }
