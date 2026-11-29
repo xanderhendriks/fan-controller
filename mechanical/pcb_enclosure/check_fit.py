@@ -115,7 +115,7 @@ def run(step_path, base: Part, lid: Part, m):
         ok &= vb <= EPS and vl <= EPS
     # finger room in front of the connectors (lid back face to connector front)
     print(f"  finger gap lid -> connectors: {(-m.LID_BACK_Y) - 69.09:.1f} mm, "
-          f"side walls {m.RIM} mm above PCB")
+          f"cover {m.Z_COVER - m.PCB_TOP:.2f} mm above the PCB")
 
     # skirt clamp contact with the PCB top
     board = [s for nm, s in parts if nm == PCB_BODY]

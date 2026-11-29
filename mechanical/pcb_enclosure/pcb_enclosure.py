@@ -5,23 +5,23 @@ pcb_enclosure.py - 3D-printable snap-fit enclosure for the fan controller PCB
 Two parts, no screws:
   * base  - tray. The PCB drops in from above and rests on a 0.8 mm ledge.
             Under the lid the walls rise to Z_SPLIT. At the connector end
-            (J2/J4 fan headers, J3/J5 JST-XH sensors) they are only 1.5 mm above
-            the PCB, for easy plugging. The tray is empty above the PCB, so the
-            board drops straight in.
+            (J2/J4 fan headers, J3/J5 JST-XH sensors) they stop just above the
+            components, where the lid's cover plate rests on them. The tray is
+            empty above the PCB, so the board drops straight in.
   * lid   - covers the front of the board (ESP32, USB-C, buck converter,
             100 uF cap). An inner skirt clamps the PCB edge onto the ledge (the
-            PCB has no mounting holes). A comb of three fins comes down between
-            the connectors, so a loose screw or wire can't bridge two
-            connectors. The fins tie to the lid with low rails, and their back
-            ends locate in slots in the base back wall. Four flexible hooks click
-            into windows in the base side walls. To open, push the hooks in through
-            the windows with a small screwdriver and lift. Paperclip holes for RESET
-            (SW1) and BOOT (SW2).
+            PCB has no mounting holes). Over the connector end it continues as a
+            flat cover plate just above the components, with an opening around
+            each connector, so the board is covered but the plugs still go
+            straight in. Four flexible hooks click into windows in the base side
+            walls. To open, push the hooks in through the windows with a small
+            screwdriver and lift. Paperclip holes for RESET (SW1) and BOOT (SW2).
 
 USB-C (J1) is reached through a 13.4 x 7.2 mm opening in the front wall.
 
 Print in PETG if possible. The hooks flex to about 2.3 % strain, which is fine
-for PETG and borderline for repeated opening in PLA.
+for PETG and borderline for repeated opening in PLA. The lid prints upside down;
+the cover plate then sits above the bed and needs support under it.
 
 Coordinate frame = KiCad 3D/STEP export frame: x = KiCad x, y = -KiCad y,
 z = 0 at the PCB bottom. Units mm.
@@ -58,6 +58,7 @@ ESP_Y_BACK = -84.45                          # back edge of the ESP32 module
 # connector bodies (x span) at the back edge, from the STEP: J3, J5, J2, J4
 CONN_X = [(119.02, 124.77), (129.18, 134.93), (141.43, 147.27), (151.38, 157.22)]
 CONN_Y_FRONT = -69.09                        # front face of the connector bodies
+CONN_Y_BACK = -58.89                         # back face of the connector bodies
 SMALL_PARTS_TOP = 2.84                       # tallest SMD part between/in front of the connectors
 
 # ----------------------------------------------------------------- parameters
@@ -67,7 +68,6 @@ WALL = 2.2
 FLOOR = 2.0
 UNDER = 3.5           # air under the PCB (THT tails reach 1.9 mm)
 LEDGE = 1.2           # ledge width from the wall (0.8 mm under the PCB)
-RIM = 1.5             # base wall height above the PCB top at the connector end
 SPLIT_ABOVE_PCB = 6.4 # base wall height above the PCB top under the lid
 LID_PLATE = 1.8
 CEIL_CLR = 1.0        # above the tallest part under the lid (C17, z = 9.3)
@@ -90,13 +90,10 @@ HOOK_CATCH_Z = PCB_TOP + 2.4  # flat top of the barb = top of the window
 HOOK_RAMP = 1.0
 HOOK_Y = (-113.0, ESP_Y_BACK + 0.85 + HOOK_W / 2)   # front pair, back pair (clear of ESP32)
 
-# connector separator fins (part of the lid: they come down between the connectors)
-FIN_T = 1.6
-FIN_CHAMFER = 4.0     # top-front corner
-FIN_FRONT_Y = CONN_Y_FRONT - 0.9    # front end of the tall part of each fin
-FIN_RAIL_H = 2.0      # low rail that ties each fin to the lid back wall
-FIN_CLR = 0.5         # fin/rail underside above the small SMD parts
-FIN_SLOT_CLR = 0.2    # per side, slot in the base back wall that locates the fin ends
+# cover plate over the connector end (part of the lid)
+COVER_T = 1.6
+COVER_CLR = 1.0       # cover underside above the tallest SMD part there
+CONN_CLR = 1.0        # gap around each connector body in the cover
 
 MOUNT_TABS = True     # floor-level screw tabs for fixing the box in place
 TAB_Y = (-112.0, -64.0)
@@ -113,13 +110,12 @@ OY0, OY1 = CY0 - WALL, CY1 + WALL
 XC = (CX0 + CX1) / 2
 Z_FLOOR_TOP = -UNDER
 Z_BOT = Z_FLOOR_TOP - FLOOR
-Z_LOW = PCB_TOP + RIM               # base wall top at the connector end
+Z_COVER = SMALL_PARTS_TOP + COVER_CLR  # underside of the cover plate
+Z_LOW = Z_COVER                     # base wall top at the connector end, under the cover
 Z_SPLIT = PCB_TOP + SPLIT_ABOVE_PCB  # base wall top under the lid
 Z_CEIL = TALLEST_UNDER_LID + CEIL_CLR
 Z_TOP = Z_CEIL + LID_PLATE
-Z_FIN = SMALL_PARTS_TOP + FIN_CLR   # underside of fins/rails over the PCB
 SKIRT_IN = SKIRT_GAP + SKIRT_T      # skirt inner face, inset from the cavity wall
-FIN_X = [(a[1] + b[0]) / 2 for a, b in zip(CONN_X, CONN_X[1:])]
 
 
 # ================================================================== helpers
@@ -141,11 +137,6 @@ def cyl(x, y, r, z0, z1) -> Part:
 def prism_xz(pts, y1, length) -> Part:
     """Polygon of (x, z) points in the plane y = y1, extruded towards -Y."""
     return extrude(make_face(Polyline(*[(x, y1, z) for x, z in pts], close=True)), length, dir=(0, -1, 0))
-
-
-def prism_yz(pts, x0, length) -> Part:
-    """Polygon of (y, z) points in the plane x = x0, extruded towards +X."""
-    return extrude(make_face(Polyline(*[(x0, y, z) for y, z in pts], close=True)), length, dir=(1, 0, 0))
 
 
 def mirror_x(p: Part) -> Part:
@@ -197,11 +188,6 @@ def make_base() -> Part:
     ledge -= box(USB_X - 5.6, USB_X + 5.6, CY0 - 1, CY0 + LEDGE + 1, -10, 10)
     b += ledge
 
-    # slots in the back wall that locate the ends of the lid's separator fins
-    for x in FIN_X:
-        w = FIN_T / 2 + FIN_SLOT_CLR
-        b -= box(x - w, x + w, CY1 - 0.01, OY1 + 1, PCB_TOP + 0.1, Z_LOW + 1)
-
     # snap windows
     for y in HOOK_Y:
         w = window_left(y)
@@ -250,20 +236,19 @@ def make_lid() -> Part:
     # back wall drops into the base, closing the gap above the PCB
     lid += box(CX0 + SKIRT_GAP, CX1 - SKIRT_GAP, LID_BACK_Y - LID_BACK_T, LID_BACK_Y, Z_LOW, Z_SPLIT + 0.5)
 
-    # connector separator comb. Each fin is tall between the connectors and ties to
-    # the lid back wall with a low rail, which keeps the finger room in front of
-    # the connectors open. The fin end drops into a slot in the base back wall.
+    # cover over the connector end: a plate just above the components, resting on
+    # the low base walls, with an opening around each connector for its plug. It
+    # starts where the base walls step down and joins the back wall there.
+    cover = box(OX0, OX1, LID_BACK_Y, OY1, Z_COVER, Z_COVER + COVER_T)
+    cover = fillet(cover.edges().filter_by(Axis.Z).group_by(Axis.Y)[-1], CORNER_R)
+    for x0, x1 in CONN_X:
+        cover -= box(x0 - CONN_CLR, x1 + CONN_CLR, CONN_Y_FRONT - CONN_CLR, CONN_Y_BACK + CONN_CLR,
+                     Z_COVER - 1, Z_COVER + COVER_T + 1)
+    lid += cover
+    # side rails under the cover: carry the edge clamp on to just in front of J3 / J4
     rail_y0 = LID_BACK_Y - LID_BACK_T / 2
-    for x in FIN_X:
-        x0, x1 = x - FIN_T / 2, x + FIN_T / 2
-        fin = box(x0, x1, FIN_FRONT_Y, CY1, Z_FIN, Z_TOP)                     # over the PCB
-        fin += box(x0, x1, CY1 - 0.01, OY1, PCB_TOP + 0.2, Z_TOP)             # end in the wall slot
-        fin -= prism_yz([(FIN_FRONT_Y - 0.01, Z_TOP - FIN_CHAMFER), (FIN_FRONT_Y - 0.01, Z_TOP + 0.01),
-                         (FIN_FRONT_Y + FIN_CHAMFER, Z_TOP + 0.01)], x0 - 1, FIN_T + 2)
-        fin += box(x0, x1, rail_y0, FIN_FRONT_Y + 0.01, Z_FIN, Z_FIN + FIN_RAIL_H)
-        lid += fin
-    # side rails: carry the edge clamp on to just in front of J3 / J4
-    side = box(CX0 + SKIRT_GAP, CX0 + SKIRT_IN, rail_y0, FIN_FRONT_Y, PCB_TOP - SKIRT_PRELOAD, Z_FIN + FIN_RAIL_H)
+    side = box(CX0 + SKIRT_GAP, CX0 + SKIRT_IN, rail_y0, CONN_Y_FRONT - CONN_CLR,
+               PCB_TOP - SKIRT_PRELOAD, Z_COVER + 0.01)
     lid = lid + side + mirror_x(side)
     # tongue that fills the base's USB notch above the opening
     tongue = box(USB_X - USB_W / 2 + 0.1, USB_X + USB_W / 2 - 0.1, OY0, CY0, USB_Z, Z_SPLIT + 0.5)
@@ -306,10 +291,11 @@ def export(base: Part, lid: Part):
 
 def summary(base: Part, lid: Part):
     print(f"outer box   : {OX1 - OX0:.1f} x {OY1 - OY0:.1f} mm, height {Z_TOP - Z_BOT:.1f} mm "
-          f"(connector-end walls {Z_LOW - Z_BOT:.1f} mm, fins {Z_TOP - Z_BOT:.1f} mm)")
+          f"(connector end {Z_COVER + COVER_T - Z_BOT:.1f} mm)")
     print(f"solids      : base {len(base.solids())}, lid {len(lid.solids())} (must be 1 each)")
     print(f"volume      : base {base.volume / 1000:.3f} cm3, lid {lid.volume / 1000:.3f} cm3")
-    print(f"fins at x   : {', '.join(f'{x:.2f}' for x in FIN_X)}")
+    print(f"cover       : {COVER_T} mm plate, {COVER_CLR} mm above the SMD parts, "
+          f"{CONN_CLR} mm around each connector")
     print(f"hooks at y  : {', '.join(f'{y:.2f}' for y in HOOK_Y)}; strain "
           f"{1.5 * HOOK_T * HOOK_ENGAGE / (Z_CEIL - HOOK_CATCH_Z) ** 2 * 100:.1f} %")
 
