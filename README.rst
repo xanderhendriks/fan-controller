@@ -239,16 +239,30 @@ Endpoint                     Method Description
 
 Mechanical parts
 ----------------
-The printed parts are modelled in build123d under ``mechanical/``. Each script
-writes STEP and STL files (and DXF outlines for cut parts) to an ``out/`` folder
-next to it:
+The printed parts are modelled in build123d under ``mechanical/``, one folder
+per part. Each script writes STEP and STL files (and DXF outlines for cut parts)
+to an ``out/`` folder next to it, with every file name starting with the part's
+name:
 
 ============================================================ ==========================================
 Script                                                       Part
 ============================================================ ==========================================
 ``mechanical/fan_cassette/fan_cassette.py``                  Two-fan exhaust cassette with damper lid
 ``mechanical/rear_exhaust_grille/rear_exhaust_grille.py``    Snap-in grille for the cabinet back panel
+``mechanical/pcb_enclosure/pcb_enclosure.py``                Snap-fit box for the fan controller PCB
 ============================================================ ==========================================
+
+The cassette and the grille each have a ``cutting_template.py`` next to them,
+which writes a 1:1 PDF template for the hole in the cabinet. The templates take
+their dimensions from the part script, so they always match the part. Print them
+at 100 % / "Actual size" and check the scale bars before cutting.
+
+``pcb_enclosure.py`` takes the PCB's STEP export (attached to every PCB release)
+as an optional argument. It then checks the enclosure against every component
+on the board, the plugs and the assembly path, and exits with an error if
+anything collides::
+
+  cad-python mechanical/pcb_enclosure/pcb_enclosure.py fan_controller_1.0.step
 
 The devcontainer has build123d and the OCP CAD Viewer bridge installed in a
 separate Python environment, so they cannot disturb ESP-IDF. Run the scripts

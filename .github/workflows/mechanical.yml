@@ -1,6 +1,7 @@
 name: Mechanical
 
-# Generates the printable and cuttable parts on every change under mechanical/.
+# Generates the printable and cuttable parts and the cutting templates on every
+# change under mechanical/, and checks the PCB enclosure against the PCB.
 # Pushing a tag mech-v<version> (for example mech-v1.0.0) also publishes a release.
 
 on:
@@ -18,6 +19,10 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # PCB release whose STEP export the PCB enclosure is checked against
+  PCB_RELEASE: pcb-v1.0
 
 jobs:
   build:
@@ -56,6 +61,22 @@ jobs:
       - name: Export rear exhaust grille
         run: python mechanical/rear_exhaust_grille/rear_exhaust_grille.py
 
+      - name: Download the PCB STEP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$PCB_RELEASE" --pattern '*.step' --dir pcb
+
+      - name: Export PCB enclosure and check its fit
+        run: python mechanical/pcb_enclosure/pcb_enclosure.py pcb/*.step
+
+      - name: Generate cutting templates
+        env:
+          # printed on every template, to match a sheet to its release
+          MECH_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python mechanical/fan_cassette/cutting_template.py
+          python mechanical/rear_exhaust_grille/cutting_template.py
+
       - name: Collect release assets
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -64,7 +85,8 @@ jobs:
           # <part>.<ext> becomes <part>-<version>.<ext>
           for file in mechanical/*/out/*.step \
                       mechanical/*/out/*.stl \
-                      mechanical/*/out/*.dxf; do
+                      mechanical/*/out/*.dxf \
+                      mechanical/*/out/*.pdf; do
             name=$(basename "$file")
             cp "$file" "dist/${name%.*}-${VERSION}.${name##*.}"
           done
@@ -105,8 +127,11 @@ jobs:
             echo "## Files"
             echo
             echo "- \`.stl\`: printed parts, already in print orientation"
-            echo "- \`.step\`: the same parts as solids, plus the fan cassette assembly"
+            echo "- \`.step\`: the same parts as solids, plus the fan cassette and PCB enclosure assemblies"
             echo "- \`.dxf\`: outlines of the fan cassette's cut parts (mylar flaps, fly mesh)"
+            echo "- \`.pdf\`: 1:1 cutting templates for the cabinet; print at 100 % / 'Actual size'"
+            echo
+            echo "The PCB enclosure is checked against the STEP export of the \`${PCB_RELEASE}\` board."
             echo
             echo "## Changes"
             echo
