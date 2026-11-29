@@ -116,6 +116,9 @@ Z_SPLIT = PCB_TOP + SPLIT_ABOVE_PCB  # base wall top under the lid
 Z_CEIL = TALLEST_UNDER_LID + CEIL_CLR
 Z_TOP = Z_CEIL + LID_PLATE
 SKIRT_IN = SKIRT_GAP + SKIRT_T      # skirt inner face, inset from the cavity wall
+# The lid's back wall runs down to the cover over the full width, so the base walls
+# step down just in front of it: at the back edge of the back pair of snap windows.
+Y_STEP = HOOK_Y[1] + HOOK_W / 2 + 0.3
 
 
 # ================================================================== helpers
@@ -181,7 +184,7 @@ def make_base() -> Part:
     b = box(OX0, OX1, OY0, OY1, Z_BOT, Z_SPLIT)
     b = fillet(b.edges().filter_by(Axis.Z), CORNER_R)
     b -= box(CX0, CX1, CY0, CY1, Z_FLOOR_TOP, Z_SPLIT + 1)
-    b -= box(OX0 - 1, OX1 + 1, LID_BACK_Y, OY1 + 1, Z_LOW, Z_SPLIT + 1)   # low connector end
+    b -= box(OX0 - 1, OX1 + 1, Y_STEP, OY1 + 1, Z_LOW, Z_SPLIT + 1)       # low connector end
 
     # PCB support ledge (interrupted under the USB shell tabs)
     ledge = rect_ring(CX0, CX1, CY0, CY1, 0, LEDGE, Z_FLOOR_TOP, 0.0)
@@ -234,7 +237,8 @@ def make_lid() -> Part:
     skirt -= box(CX0 - 1, CX0 + 5, ANT_Y[0], ANT_Y[1], -10, 50)              # antenna
     lid += skirt
     # back wall drops into the base, closing the gap above the PCB
-    lid += box(CX0 + SKIRT_GAP, CX1 - SKIRT_GAP, LID_BACK_Y - LID_BACK_T, LID_BACK_Y, Z_LOW, Z_SPLIT + 0.5)
+    # Across the full width, so the lid's back face runs straight down to the cover.
+    lid += box(OX0, OX1, Y_STEP, LID_BACK_Y, Z_LOW, Z_SPLIT + 0.5)
 
     # cover over the connector end: a plate just above the components, resting on
     # the low base walls, with an opening around each connector for its plug. It
