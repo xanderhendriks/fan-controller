@@ -2,7 +2,7 @@ name: Mechanical
 
 # Generates the printable and cuttable parts and the cutting templates on every
 # change under mechanical/, and checks the PCB enclosure against the PCB.
-# Pushing a tag mech-v<version> (for example mech-v1.0.0) also publishes a release.
+# Pushing a tag mech-v<version> (for example mech-v1.0) also publishes a release.
 
 on:
   push:
