@@ -55,6 +55,14 @@ run at the same speed. Each fan reports back on its own tachometer, which
 returns through a 1k series resistor to a node with a 10k pull-up to 3V3 and a
 1nF filter capacitor.
 
+<!-- Renders from the latest PCB release; update the links when a new pcb-v* tag is released. -->
+| Top | Bottom |
+| --- | --- |
+| ![PCB top](https://github.com/xanderhendriks/fan-controller/releases/download/pcb-v1.0/fan_controller_1.0_top.png) | ![PCB bottom](https://github.com/xanderhendriks/fan-controller/releases/download/pcb-v1.0/fan_controller_1.0_bottom.png) |
+
+The production files for each board revision are attached to its
+[PCB release](https://github.com/xanderhendriks/fan-controller/releases?q=pcb-v&expanded=true).
+
 | Signal              | Pin  |
 | ------------------- | ---- |
 | FAN_PWM (both fans) | IO21 |
@@ -281,6 +289,15 @@ name:
 | `mechanical/fan_cassette/fan_cassette.py`                 | Two-fan exhaust cassette with damper lid  |
 | `mechanical/rear_exhaust_grille/rear_exhaust_grille.py`   | Snap-in grille for the cabinet back panel |
 | `mechanical/pcb_enclosure/pcb_enclosure.py`               | Snap-fit box for the fan controller PCB   |
+
+<!-- Renders from the latest mechanical release; update the links when a new mech-v* tag is released. -->
+| Fan cassette | Rear exhaust grille | PCB enclosure |
+| --- | --- | --- |
+| ![Fan cassette top](https://github.com/xanderhendriks/fan-controller/releases/download/mech-v1.1/fan_cassette_top-1.1.png) | ![Rear exhaust grille back](https://github.com/xanderhendriks/fan-controller/releases/download/mech-v1.1/rear_exhaust_grille_back-1.1.png) | ![PCB enclosure closed](https://github.com/xanderhendriks/fan-controller/releases/download/mech-v1.1/pcb_enclosure_closed-1.1.png) |
+| ![Fan cassette bottom](https://github.com/xanderhendriks/fan-controller/releases/download/mech-v1.1/fan_cassette_bottom-1.1.png) | ![Rear exhaust grille front](https://github.com/xanderhendriks/fan-controller/releases/download/mech-v1.1/rear_exhaust_grille_front-1.1.png) | ![PCB enclosure open](https://github.com/xanderhendriks/fan-controller/releases/download/mech-v1.1/pcb_enclosure_open-1.1.png) |
+
+The STL, STEP and DXF files and the cutting templates are attached to each
+[mechanical release](https://github.com/xanderhendriks/fan-controller/releases?q=mech-v&expanded=true).
 
 The cassette and the grille each have a `cutting_template.py` next to them,
 which writes a 1:1 PDF template for the hole in the cabinet. The templates take
