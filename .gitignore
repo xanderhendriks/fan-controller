@@ -1,6 +1,5 @@
 __pycache__
 .vscode/*
-docs/build
 *.log
 esp32/build
 esp32/sdkconfig.old
