@@ -10,6 +10,12 @@ Printed parts : body, lid, clamp_bar (x2), cable_cover_half (x2)
 Cut parts     : mylar_comb (x2), fly_mesh   -> DXF outlines
 Purchased     : Arctic P12 Pro fans (STEP from Fusion), FM-0330 rubber pins
 
+The lid plate has the same footprint as the walls and rests on them; a rim underneath
+plugs inside the walls with 0.2 mm clearance. It is not screwed down: gravity and the
+fit hold it, with the fans hanging from it. Nothing sticks out past the walls, so the
+cassette is assembled on the bench and pushed through the cabinet hole from the room
+side, then screwed to the panel through the flange from below.
+
 Run:  python fan_cassette.py
       -> writes ./out/fan_cassette_*.step, *.stl, *.dxf and shows the assembly
          in OCP CAD Viewer if ocp_vscode is installed.
@@ -46,18 +52,11 @@ GRILLE_GAPS = [(24.0, 33.333), (36.333, 45.667), (48.667, 58.0)]  # open rings; 
 SPOKE_W = 3.5                # diagonal spokes at 45 / 135 deg
 GRILLE_CHAMFER = 0.6         # GrilleEdgeChamfer, underside
 
-SIDE_SCREW_X = (40.0, 211.0)
-SIDE_SCREW_Z = 33.0
-CASSETTE_SIDE_PILOT_D = 2.5
-
 # ------------------------------------------------------------------ lid
-LID_CLEAR = 0.2
-LID_WALL = 2.0
 LID_T = 2.5
-SKIRT_H = 6.0
-LID_O = LID_CLEAR + LID_WALL           # 2.2 overhang past the walls
-LID_SIDE_HOLE_D = 3.2
-LID_SIDE_CSK = 1.3                     # Chamfer1, outer face of the skirt
+LID_CLEAR = 0.2                        # per side, rim to the inside of the walls
+RIM_W = 1.6                            # locating rim under the lid, inside the walls
+RIM_H = 3.0                            # stops 0.9 above the fans (frame top z 32.1)
 PIN_HOLE_D = 5.0
 # Fusion models M2.5x0.45 threads in these pilots (Thread1). Printed M2.5 threads
 # won't hold, so they are plain holes here: tap them or use self-tappers.
@@ -135,9 +134,10 @@ def mylar_comb_sketch() -> Sketch:
 
 
 def fly_mesh_sketch() -> Sketch:
+    """Under the lid, inside its rim (inner face 4.3 from the outside of the walls)."""
     holes = [Circle(2.0).moved(Location((fx + sx * FAN_HOLE_OFF, y)))
              for fx in FAN_X for sx in (-1, 1) for y in (FAN_Y - FAN_HOLE_OFF, FAN_Y + FAN_HOLE_OFF)]
-    return Sketch() + rect(3, 3, 248, 125) - holes
+    return Sketch() + rect(4.5, 4.5, BOX_L - 4.5, 125) - holes
 
 
 # ================================================================== parts
@@ -160,25 +160,19 @@ def cassette() -> Part:
 
     for x, y in FLANGE_HOLES:
         part -= Pos(x, y, 0) * countersink(FLANGE_HOLE_D, CSK_DEPTH, FLOOR_T)
-    for x in SIDE_SCREW_X:
-        part -= Pos(x, -1, SIDE_SCREW_Z) * Rot(-90, 0, 0) * Cylinder(
-            CASSETTE_SIDE_PILOT_D / 2, BOX_W + 2, align=(Align.CENTER, Align.CENTER, Align.MIN))
     return part
 
 
 def lid() -> Part:
-    outer = rect(-LID_O, -LID_O, BOX_L + LID_O, BOX_W + LID_O)
-    inner = rect(-LID_CLEAR, -LID_CLEAR, BOX_L + LID_CLEAR, BOX_W + LID_CLEAR)
-    part = Pos(0, 0, WALL_TOP) * extrude(outer, LID_T)
-    part += Pos(0, 0, WALL_TOP - SKIRT_H) * extrude(outer - inner, SKIRT_H)
-    part -= Pos(0, 0, WALL_TOP) * extrude(lid_cutouts_sketch(), LID_T)
+    """Plate on the wall tops (same footprint as the walls) with a rim inside them."""
+    part = Pos(0, 0, WALL_TOP) * extrude(rect(0, 0, BOX_L, BOX_W), LID_T)
 
-    for x in SIDE_SCREW_X:
-        # front skirt (outer face y = -LID_O) and back skirt (outer face y = BOX_W + LID_O)
-        part -= Pos(x, -LID_O, SIDE_SCREW_Z) * Rot(-90, 0, 0) * countersink(
-            LID_SIDE_HOLE_D, LID_SIDE_CSK, LID_WALL)
-        part -= Pos(x, BOX_W + LID_O, SIDE_SCREW_Z) * Rot(90, 0, 0) * countersink(
-            LID_SIDE_HOLE_D, LID_SIDE_CSK, LID_WALL)
+    c = WALL + LID_CLEAR
+    rim = rect(c, c, BOX_L - c, BOX_W - c) - rect(c + RIM_W, c + RIM_W, BOX_L - c - RIM_W, BOX_W - c - RIM_W)
+    rim -= rect(*CABLE_SLOT[0], *CABLE_SLOT[1])
+    part += Pos(0, 0, WALL_TOP - RIM_H) * extrude(rim, RIM_H)
+
+    part -= Pos(0, 0, WALL_TOP) * extrude(lid_cutouts_sketch(), LID_T)
     return part
 
 
