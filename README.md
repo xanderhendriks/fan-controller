@@ -44,7 +44,7 @@ It provides:
 The Control tab of the web interface shows both temperatures, the +12V rail,
 the duty cycle and the measured speed of each fan:
 
-<img src="images/web-interface.png" alt="The Control tab of the web interface" width="500">
+<img src="images/web_interface.png" alt="The Control tab of the web interface" width="500">
 
 ## Hardware
 
@@ -242,6 +242,32 @@ The status payload looks like this:
 
 The `fans` array carries the measured speed of each fan, so both tachometer
 readings are available from the one retained status topic.
+
+## Home Assistant
+
+Home Assistant uses the MQTT topics above to show the controller's status and
+to control it. Its fan controller card shows the mode, the duty cycle, both
+temperatures and the speed of each fan, and lets you change the control mode and
+set the fan speed:
+
+![The fan controller card in Home Assistant](images/home_assistant_control.png)
+
+The graphs below show one warm day. The top graph has the server cabinet and
+the cavity above the fridge, which the intake sensor reports, next to the
+outdoor, living room and fridge temperatures. Below it are the roof cavity
+temperature and the speed of both fans.
+
+![Temperatures and fan speeds in Home Assistant over one day](images/home_assistant_graphs.png)
+
+Throughout the day the fans held the cabinet at about 33 °C while the roof
+cavity peaked at about 49 °C, which is why the air is extracted into the roof
+cavity and not drawn from it.
+
+Around 4 PM the fans were switched off to see what would happen. Within about
+an hour the cabinet rose from 33 °C to 40 °C, and the cavity above the fridge
+warmed up with it. Once the controller was back in automatic mode it ran the fans
+up to about 2,000 RPM, and the cabinet was back at about 34 °C within roughly a
+quarter of an hour, after which the fans settled back to their usual speed.
 
 ## Console
 
